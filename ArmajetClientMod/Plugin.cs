@@ -2270,11 +2270,71 @@ internal static class Patches
         Plugin.Logger.LogInfo($"ArmoryWeaponMenu.OnUpgradeConfirmed (weaponTypeID={weaponTypeID})");
     }
 
+    private static int TryParseUpgradeLevelFromResponse(APIResponse<UpgradeResponse>? apiResponse, string prefix, int targetId)
+    {
+        try
+        {
+            var updates = apiResponse?.Data?.InventoryUpdates;
+            if (updates == null) return 0;
+            string needle = $"{prefix}({targetId}).upgrade_level_id";
+            for (int i = 0; i < updates.Length; i++)
+            {
+                var u = updates[i];
+                if (u.Path != null &&
+                    u.Path.Contains(needle, StringComparison.OrdinalIgnoreCase) &&
+                    u.Amount != null &&
+                    int.TryParse(u.Amount.ToString(), out int lvl) &&
+                    lvl > 0)
+                {
+                    return lvl;
+                }
+            }
+        }
+        catch { }
+        return 0;
+    }
+
     [HarmonyPatch(typeof(ArmoryWeaponMenu), nameof(ArmoryWeaponMenu.OnWeaponUpgraded), typeof(APIResponse<UpgradeResponse>))]
     [HarmonyPrefix]
-    private static void OnWeaponUpgradedPrefix(APIResponse<UpgradeResponse> apiResponse)
+    private static void OnWeaponUpgradedPrefix(ArmoryWeaponMenu __instance, APIResponse<UpgradeResponse> apiResponse, out int __state)
     {
-        Plugin.Logger.LogInfo($"ArmoryWeaponMenu.OnWeaponUpgraded (success={apiResponse?.Success ?? false}, status={apiResponse?.StatusCode ?? -1})");
+        __state = 0;
+        try
+        {
+            int wtId = __instance?._contextWeapon?.WeaponTypeID ?? 0;
+            if (wtId > 0)
+                __state = __instance?.PlayerCache?.GetWeaponType(wtId)?.UpgradeLevelID ?? 0;
+        }
+        catch { }
+        Plugin.Logger.LogInfo($"ArmoryWeaponMenu.OnWeaponUpgraded (success={apiResponse?.Success ?? false}, status={apiResponse?.StatusCode ?? -1}, prevLvl={__state})");
+    }
+
+    [HarmonyPatch(typeof(ArmoryWeaponMenu), nameof(ArmoryWeaponMenu.OnWeaponUpgraded), typeof(APIResponse<UpgradeResponse>))]
+    [HarmonyPostfix]
+    private static void OnWeaponUpgradedPostfix(ArmoryWeaponMenu __instance, APIResponse<UpgradeResponse> apiResponse, int __state)
+    {
+        if (__instance == null || apiResponse == null || !apiResponse.Success)
+            return;
+        try
+        {
+            var cw = __instance._contextWeapon;
+            if (cw == null || cw.WeaponTypeID <= 0) return;
+            var wtData = __instance.PlayerCache?.GetWeaponType(cw.WeaponTypeID);
+            if (wtData != null)
+            {
+                int parsed = TryParseUpgradeLevelFromResponse(apiResponse, "weapon_types", cw.WeaponTypeID);
+                int maxLvl = Math.Max(1, __instance.PlayerCache?.UserData?.Profile?.LevelID ?? 100);
+                if (parsed > wtData.UpgradeLevelID)
+                    wtData.UpgradeLevelID = Math.Min(parsed, maxLvl);
+                else if (__state > 0 && wtData.UpgradeLevelID <= __state)
+                    wtData.UpgradeLevelID = Math.Min(__state + 1, maxLvl);
+            }
+            __instance.UpdateStats(cw.ID);
+        }
+        catch (Exception ex)
+        {
+            Plugin.Logger.LogWarning($"ArmoryWeaponMenu.OnWeaponUpgradedPostfix: {ex.Message}");
+        }
     }
 
     [HarmonyPatch(typeof(ArmoryPilotMenu), nameof(ArmoryPilotMenu.OnUpgradePressed), typeof(PressedButton))]
@@ -2293,9 +2353,47 @@ internal static class Patches
 
     [HarmonyPatch(typeof(ArmoryPilotMenu), nameof(ArmoryPilotMenu.OnAvatarUpgraded), typeof(APIResponse<UpgradeResponse>))]
     [HarmonyPrefix]
-    private static void OnAvatarUpgradedPrefix(APIResponse<UpgradeResponse> apiResponse)
+    private static void OnAvatarUpgradedPrefix(ArmoryPilotMenu __instance, APIResponse<UpgradeResponse> apiResponse, out int __state)
     {
-        Plugin.Logger.LogInfo($"ArmoryPilotMenu.OnAvatarUpgraded (success={apiResponse?.Success ?? false}, status={apiResponse?.StatusCode ?? -1})");
+        __state = 0;
+        try
+        {
+            int atId = __instance?._selectedAvatarType?.ID ?? 0;
+            if (atId > 0)
+                __state = __instance?.PlayerCache?.GetAvatarTypeData(atId)?.UpgradeLevelID ?? 0;
+        }
+        catch { }
+        Plugin.Logger.LogInfo($"ArmoryPilotMenu.OnAvatarUpgraded (success={apiResponse?.Success ?? false}, status={apiResponse?.StatusCode ?? -1}, prevLvl={__state})");
+    }
+
+    [HarmonyPatch(typeof(ArmoryPilotMenu), nameof(ArmoryPilotMenu.OnAvatarUpgraded), typeof(APIResponse<UpgradeResponse>))]
+    [HarmonyPostfix]
+    private static void OnAvatarUpgradedPostfix(ArmoryPilotMenu __instance, APIResponse<UpgradeResponse> apiResponse, int __state)
+    {
+        if (__instance == null || apiResponse == null || !apiResponse.Success)
+            return;
+        try
+        {
+            int atId = __instance._selectedAvatarType?.ID ?? 0;
+            if (atId <= 0) return;
+
+            var atData = __instance.PlayerCache?.GetAvatarTypeData(atId);
+            if (atData != null)
+            {
+                int parsed = TryParseUpgradeLevelFromResponse(apiResponse, "avatar_types", atId);
+                int maxLvl = Math.Max(1, __instance.PlayerCache?.UserData?.Profile?.LevelID ?? 100);
+                if (parsed > atData.UpgradeLevelID)
+                    atData.UpgradeLevelID = Math.Min(parsed, maxLvl);
+                else if (__state > 0 && atData.UpgradeLevelID <= __state)
+                    atData.UpgradeLevelID = Math.Min(__state + 1, maxLvl);
+            }
+            __instance.UpdateStats(atId);
+            Plugin.Logger.LogInfo($"ArmoryPilotMenu.OnAvatarUpgraded -> synced avatarTypeID={atId} to level {atData?.UpgradeLevelID}");
+        }
+        catch (Exception ex)
+        {
+            Plugin.Logger.LogWarning($"ArmoryPilotMenu.OnAvatarUpgradedPostfix: {ex.Message}");
+        }
     }
 
     [HarmonyPatch(typeof(ClientAPIService), nameof(ClientAPIService.UpgradeWeapon), typeof(int), typeof(APIResponseHandler<UpgradeResponse>))]

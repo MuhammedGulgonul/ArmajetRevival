@@ -79,7 +79,7 @@ foreach (var ip in NetworkHelpers.GetLocalIPv4s())
     Console.WriteLine($"  -> http://{ip}:5050");
 }
 Console.WriteLine($"PlayersFile: {playersFile}");
-Console.WriteLine($"StaticData: {staticDataPath ?? "minimal fallback"} ({staticStore.WeaponIds.Count} weapons, {staticStore.AvatarIds.Count} avatars, {staticStore.JetIds.Count} jets, {staticStore.StoreBundles.Count} bundles, {staticStore.DailyDealBundleIds.Count} daily deals)");
+Console.WriteLine($"StaticData: {staticDataPath ?? "minimal fallback"} ({staticStore.WeaponIds.Count} weapons, {staticStore.AvatarIds.Count} avatars, {staticStore.JetIds.Count} jets, {staticStore.PerkIds.Count} perks, {staticStore.MapCount} maps, {staticStore.GameModeCount} modes, {staticStore.MutatorCount} mutators, {staticStore.StoreBundles.Count} bundles)");
 Console.WriteLine($"StreamingAssets: {streamingAssetsDir ?? "not found"}");
 Console.WriteLine();
 
@@ -393,16 +393,20 @@ async Task<IResult> HandleUpgradeAsync(
         goldAfter = player.Gold;
     });
 
+    var inv = new object[]
+    {
+        new { path = $"{inventoryPrefix}({targetId}).upgrade_level_id", amount = nextLevel },
+        new { path = "profile.gold", amount = goldAfter }
+    };
+
     return Results.Json(new
     {
         success = true,
+        inventory = inv,
         data = new
         {
-            inventory = new object[]
-            {
-                new { path = $"{inventoryPrefix}({targetId}).upgrade_level_id", amount = nextLevel },
-                new { path = "profile.gold", amount = goldAfter }
-            }
+            upgrade_level_id = nextLevel,
+            inventory = inv
         }
     });
 }
@@ -1002,8 +1006,8 @@ sealed record UpgradeConfigMeta(int PrimaryWeaponCostGoldLevel = 300, int Second
 
 sealed class StaticGameData
 {
-    public string Hash { get; init; } = "revival-v8";
-    public string WrappedResponseTemplate { get; init; } = "{\"success\":true,\"data\":{\"hash\":\"revival-v8\",\"cached\":false,\"cdn_url\":\"__ARMAJET_CDN_URL__\"}}";
+    public string Hash { get; init; } = "revival-v9";
+    public string WrappedResponseTemplate { get; init; } = "{\"success\":true,\"data\":{\"hash\":\"revival-v9\",\"cached\":false,\"cdn_url\":\"__ARMAJET_CDN_URL__\"}}";
     public List<int> AvatarIds { get; init; } = new() { 1 };
     public List<int> AvatarTypeIds { get; init; } = new() { 1 };
     public List<int> BadgeIds { get; init; } = new() { 1 };
@@ -1014,6 +1018,9 @@ sealed class StaticGameData
     public List<int> SeasonIds { get; init; } = new() { 6 };
     public List<int> StageIds { get; init; } = new() { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
     public List<int> MedalIds { get; init; } = new() { 1 };
+    public int MapCount { get; init; }
+    public int GameModeCount { get; init; }
+    public int MutatorCount { get; init; }
     public Dictionary<int, WeaponTypeMeta> WeaponTypes { get; init; } = new();
     public List<WeaponMeta> Weapons { get; init; } = new();
     public Dictionary<int, int> DefaultWeaponByType { get; init; } = new();
@@ -1053,7 +1060,20 @@ sealed class StaticGameData
         "Wipeout", "Y2K", "Gold", "Plunder", "Frost", "Copperized",
         "Hearts", "Pineapple", "Blackheart", "Gingerbread", "CurseClaw",
         "TheLongclover", "TheFirecracker", "FortuneFrag", "Calavera",
-        "Medal", "Bunch", "Omlet"
+        "Medal", "Bunch", "Omlet", "KandyKane", "Krimson"
+    };
+
+    private static readonly (int Id, int WeaponTypeId, string Name, string Description)[] UnlistedWeaponSkins =
+    {
+        (1839, 9, "weapons/name.9.KandyKane", "weapons/description.9.KandyKane"),
+        (1906, 2, "weapons/name.2.Krimson", "weapons/description.2.Krimson"),
+        (1907, 5, "weapons/name.5.Krimson", "weapons/description.5.Krimson"),
+        (1908, 9, "weapons/name.9.Krimson", "weapons/description.9.Krimson"),
+        (1909, 18, "weapons/name.18.Krimson", "weapons/description.18.Krimson"),
+        (1910, 20, "weapons/name.20.Krimson", "weapons/description.20.Krimson"),
+        (1911, 21, "weapons/name.21.Krimson", "weapons/description.21.Krimson"),
+        (1912, 22, "weapons/name.22.Krimson", "weapons/description.22.Krimson"),
+        (1913, 26, "weapons/name.26.Krimson", "weapons/description.26.Krimson")
     };
 
     private static readonly HashSet<string> CommonAvatarColors = new(StringComparer.OrdinalIgnoreCase)
@@ -1171,6 +1191,39 @@ sealed class StaticGameData
     {
         if (data["weapons"] is JsonArray weaponsArr)
         {
+            var existingWeaponIds = new HashSet<int>();
+            var stockByWt = new Dictionary<int, JsonObject>();
+            foreach (var node in weaponsArr)
+            {
+                if (node is not JsonObject obj) continue;
+                int id = JsonHelpers.GetInt(obj["id"]);
+                int wtId = JsonHelpers.GetInt(obj["weapon_type_id"]);
+                if (id > 0) existingWeaponIds.Add(id);
+                if (wtId > 0)
+                {
+                    string n = JsonHelpers.GetString(obj["name"]) ?? "";
+                    if (!stockByWt.ContainsKey(wtId) || n.Contains(".Stock", StringComparison.OrdinalIgnoreCase))
+                        stockByWt[wtId] = obj;
+                }
+            }
+
+            foreach (var (id, wtId, name, desc) in UnlistedWeaponSkins)
+            {
+                if (existingWeaponIds.Contains(id) || !stockByWt.TryGetValue(wtId, out var template))
+                    continue;
+                var clone = template.DeepClone().AsObject();
+                clone["id"] = id;
+                clone["weapon_type_id"] = wtId;
+                clone["name"] = name;
+                clone["description"] = desc;
+                clone["level"] = 100;
+                clone["rarity_id"] = 4;
+                clone["is_visible"] = true;
+                clone["in_packs"] = true;
+                weaponsArr.Add(clone);
+                existingWeaponIds.Add(id);
+            }
+
             foreach (var node in weaponsArr)
             {
                 if (node is not JsonObject obj) continue;
@@ -1280,6 +1333,119 @@ sealed class StaticGameData
                 }
             }
         }
+
+        if (data["perks"] is JsonArray perksArr)
+        {
+            bool hasCloakRing = perksArr.Any(p => JsonHelpers.GetInt(p?["id"]) == 16);
+            if (!hasCloakRing)
+            {
+                perksArr.Add(new JsonObject
+                {
+                    ["category_id"] = 1,
+                    ["tier_id"] = 3,
+                    ["bundle_id"] = 0,
+                    ["rarity_id"] = 4,
+                    ["level_id"] = 0,
+                    ["in_packs"] = false,
+                    ["is_mystery"] = false,
+                    ["is_visible"] = true,
+                    ["duration_time"] = 15,
+                    ["blueprints_needed"] = 0,
+                    ["cooldown_time"] = 20.0,
+                    ["name"] = "perks/name.CloakRing",
+                    ["description"] = "perks/description.CloakRing",
+                    ["id"] = 16
+                });
+            }
+        }
+
+        if (data["maps"] is JsonArray mapsArr)
+        {
+            bool hasOffworld = false;
+            foreach (var node in mapsArr)
+            {
+                if (node is not JsonObject obj) continue;
+                int id = JsonHelpers.GetInt(obj["id"]);
+                if (id == 7) obj["is_visible"] = true;
+                if (id == 13)
+                {
+                    obj["is_visible"] = true;
+                    hasOffworld = true;
+                }
+            }
+            if (!hasOffworld)
+            {
+                mapsArr.Add(new JsonObject
+                {
+                    ["name"] = "maps/Offworld",
+                    ["asset"] = "Offworld",
+                    ["weight"] = 1,
+                    ["size"] = null,
+                    ["is_visible"] = true,
+                    ["id"] = 13
+                });
+            }
+        }
+
+        if (data["gamemodes"] is JsonArray modesArr)
+        {
+            const string allArenaMaps = "1,2,3,4,5,6,7,8,9,10,11,12,13";
+            bool hasInfected = false;
+            foreach (var node in modesArr)
+            {
+                if (node is not JsonObject obj) continue;
+                int id = JsonHelpers.GetInt(obj["id"]);
+                if (id == 8) hasInfected = true;
+                if (id is 1 or 2 or 3 or 4 or 5 or 7 or 8 or 9)
+                {
+                    obj["is_visible"] = true;
+                    obj["map_list"] = allArenaMaps;
+                }
+            }
+            if (!hasInfected)
+            {
+                modesArr.Add(new JsonObject
+                {
+                    ["asset"] = "ModeFFA",
+                    ["key"] = "INF",
+                    ["max_rounds"] = 1,
+                    ["time_limit"] = 3,
+                    ["goal_limit"] = 20,
+                    ["goal_type"] = "Kills",
+                    ["map_list"] = allArenaMaps,
+                    ["is_teambased"] = true,
+                    ["is_visible"] = true,
+                    ["name"] = "gamemodes/name.infected",
+                    ["description"] = "gamemodes/description.infected",
+                    ["id"] = 8
+                });
+            }
+        }
+
+        if (data["mutators"] is JsonArray mutatorsArr)
+        {
+            bool hasMicro = false;
+            foreach (var node in mutatorsArr)
+            {
+                if (node is not JsonObject obj) continue;
+                obj["is_visible"] = true;
+                obj["valor_required"] = 0;
+                if (JsonHelpers.GetInt(obj["id"]) == 16)
+                    hasMicro = true;
+            }
+            if (!hasMicro)
+            {
+                mutatorsArr.Add(new JsonObject
+                {
+                    ["name"] = "mutators/name.micro",
+                    ["description"] = "mutators/description.micro",
+                    ["valor_required"] = 0,
+                    ["weight"] = 5,
+                    ["is_visible"] = true,
+                    ["id"] = 16
+                });
+            }
+        }
     }
 
     public static StaticGameData Load(string? path)
@@ -1293,7 +1459,7 @@ sealed class StaticGameData
         var data = root?["data"]?.AsObject();
         if (root == null || data == null) return new StaticGameData();
 
-        const string revHash = "revival-v8";
+        const string revHash = "revival-v9";
         data["hash"] = revHash;
         data["cached"] = false;
         data["cdn_url"] = "__ARMAJET_CDN_URL__";
@@ -1481,6 +1647,9 @@ sealed class StaticGameData
             SeasonIds = ExtractIds(data["seasons"]),
             StageIds = ExtractIds(data["stages"]),
             MedalIds = ExtractIds(data["medals"]),
+            MapCount = (data["maps"] as JsonArray)?.Count ?? 0,
+            GameModeCount = (data["gamemodes"] as JsonArray)?.Count ?? 0,
+            MutatorCount = (data["mutators"] as JsonArray)?.Count ?? 0,
             WeaponTypes = wtMap,
             Weapons = weapons,
             DefaultWeaponByType = defaultWeaponByType,
@@ -1704,8 +1873,8 @@ sealed class PlayerRecord
                 alias = Alias,
                 level_id = LevelId,
                 xp = Xp,
-                valor = 1200,
-                valor_highest = 1200,
+                valor = 3000,
+                valor_highest = 3000,
                 played_together = 0,
                 valor_ranked = "1",
                 gold = Gold,
