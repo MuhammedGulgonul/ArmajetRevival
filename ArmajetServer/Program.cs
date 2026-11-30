@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -791,6 +792,59 @@ app.MapPost("/revival/host/unregister", async (HttpRequest req) =>
     return Results.Json(new { ok = true, removed });
 });
 
+// --- Launcher Status & Mod Auto-Distribution ---
+app.MapGet("/revival/status", () =>
+{
+    var activeRooms = rooms.GetAll(0).ToList();
+    var modPath = LauncherFileHelpers.ResolveLauncherFile("ArmajetRevival.dll", streamingAssetsDir);
+    var packPath = LauncherFileHelpers.ResolveLauncherFile("bepinex-pack.zip", streamingAssetsDir);
+    string? modSha256 = modPath != null ? LauncherFileHelpers.GetCachedFileHash(modPath) : null;
+    long? modSize = modPath != null ? new FileInfo(modPath).Length : null;
+    long? packSize = packPath != null ? new FileInfo(packPath).Length : null;
+
+    return Results.Json(new
+    {
+        ok = true,
+        version = staticStore.Hash,
+        serverTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        activeRooms = activeRooms.Count,
+        rooms = activeRooms.Select(r => new
+        {
+            code = r.ShortCode,
+            status = r.ServerStatus,
+            address = r.NetworkAddress,
+            maxPlayers = r.TeamSize * r.NumTeams
+        }),
+        modAvailable = modPath != null,
+        modSha256,
+        modSize,
+        packAvailable = packPath != null,
+        packSize
+    });
+});
+
+app.MapGet("/revival/files/ArmajetRevival.dll", (HttpResponse resp) =>
+{
+    var modPath = LauncherFileHelpers.ResolveLauncherFile("ArmajetRevival.dll", streamingAssetsDir);
+    if (modPath == null || !File.Exists(modPath))
+        return Results.NotFound(new { error = "ArmajetRevival.dll not found on server" });
+
+    var sha256 = LauncherFileHelpers.GetCachedFileHash(modPath);
+    if (!string.IsNullOrEmpty(sha256))
+        resp.Headers["X-File-Sha256"] = sha256;
+
+    return Results.File(modPath, "application/octet-stream", "ArmajetRevival.dll");
+});
+
+app.MapGet("/revival/files/bepinex-pack.zip", () =>
+{
+    var packPath = LauncherFileHelpers.ResolveLauncherFile("bepinex-pack.zip", streamingAssetsDir);
+    if (packPath == null || !File.Exists(packPath))
+        return Results.NotFound(new { error = "bepinex-pack.zip not found on server" });
+
+    return Results.File(packPath, "application/zip", "bepinex-pack.zip");
+});
+
 // --- Matchmaker Tickets ---
 app.MapPost("/matcher/tickets", async (HttpRequest req) =>
 {
@@ -963,6 +1017,63 @@ static string? ResolveStreamingAssetsDir(string? staticDataPath, string? cliGame
             return sa;
     }
     return null;
+}
+
+static class LauncherFileHelpers
+{
+    private static readonly ConcurrentDictionary<string, (long Ticks, long Len, string Hash)> HashCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public static string? ResolveLauncherFile(string fileName, string? streamingAssetsDir)
+    {
+        var candidates = new List<string>
+        {
+            Path.Combine(AppContext.BaseDirectory, "files", fileName),
+            Path.Combine(AppContext.BaseDirectory, fileName),
+            Path.Combine(Environment.CurrentDirectory, "files", fileName),
+            Path.Combine(Environment.CurrentDirectory, fileName)
+        };
+
+        if (fileName.Equals("ArmajetRevival.dll", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(streamingAssetsDir))
+        {
+            var gameDir = Directory.GetParent(streamingAssetsDir)?.Parent?.FullName;
+            if (!string.IsNullOrWhiteSpace(gameDir))
+                candidates.Add(Path.Combine(gameDir, "BepInEx", "plugins", "ArmajetRevival.dll"));
+        }
+
+        var cursor = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 5 && cursor != null; i++, cursor = cursor.Parent)
+        {
+            candidates.Add(Path.Combine(cursor.FullName, "files", fileName));
+            candidates.Add(Path.Combine(cursor.FullName, fileName));
+            if (fileName.Equals("ArmajetRevival.dll", StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.Add(Path.Combine(cursor.FullName, "ArmajetClientMod", "bin", "Release", "net6.0", "ArmajetRevival.dll"));
+                candidates.Add(Path.Combine(cursor.FullName, "Armajet_Arkadaslar_Kurulum", "BepInEx", "plugins", "ArmajetRevival.dll"));
+            }
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+                return Path.GetFullPath(candidate);
+        }
+        return null;
+    }
+
+    public static string GetCachedFileHash(string path)
+    {
+        var info = new FileInfo(path);
+        long ticks = info.LastWriteTimeUtc.Ticks;
+        long len = info.Length;
+        if (HashCache.TryGetValue(path, out var cached) && cached.Ticks == ticks && cached.Len == len)
+            return cached.Hash;
+
+        byte[] bytes = File.ReadAllBytes(path);
+        string hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        HashCache[path] = (ticks, len, hash);
+        return hash;
+    }
 }
 
 /// <summary>

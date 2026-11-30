@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>ArmajetLauncher</AssemblyName>
+    <RootNamespace>ArmajetLauncher</RootNamespace>
+    <Version>1.0.0</Version>
+    <ApplicationTitle>Armajet Revival Launcher</ApplicationTitle>
+  </PropertyGroup>
+</Project>

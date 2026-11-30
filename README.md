@@ -15,6 +15,7 @@
 | :--- | :--- |
 | `ArmajetServer/` | `.NET 8.0` ASP.NET Core backend server (`5050/TCP`). Handles accounts (`players.json`), loadouts/inventory, static game data (`StaticData.dat`), CDN asset serving (`StreamingAssets`), room directory, matchmaker tickets, and real-time Socket.IO party/notification hubs. |
 | `ArmajetClientMod/` | `.NET 6.0` BepInEx 6 (IL2CPP) client plugin (`ArmajetRevival.dll`). Redirects API/CDN/WebSocket endpoints via `armajet_server.ini`, enables multi-client UDP hosting (`8` slots instead of `1` on UDP `7777`), fixes offline reachability/suspend checks, and repairs Armory/Store/Survival/Rewards flows. |
+| `ArmajetLauncher/` | `.NET 8.0` Windows WPF one-click launcher & auto-updater (`ArmajetLauncher.exe`). Auto-detects Steam's Armajet folder, installs/updates BepInEx 6 + `ArmajetRevival.dll` from `ArmajetServer` (`/revival/status`, `/revival/files/*`), writes `armajet_server.ini`, and launches the game. |
 | `configs/host/` | Clean template `armajet_server.ini` for the **Host** PC. |
 | `configs/player/` | Clean template `armajet_server.ini` for **Normal Players (Clients)** joining a Host. |
 
@@ -135,6 +136,11 @@ Follow these steps on **every friend's / non-host PC**:
   dotnet build .\ArmajetClientMod\ArmajetClientMod.csproj -c Release -p:GameDir="C:\Program Files (x86)\Steam\steamapps\common\Armajet"
   ```
   Output binary: `ArmajetClientMod\bin\Release\net6.0\ArmajetRevival.dll`.
+- **Publish standalone single-file `ArmajetLauncher.exe`:**
+  ```powershell
+  dotnet publish .\ArmajetLauncher\ArmajetLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\dist\launcher
+  ```
+  Optional: place a `launcher_defaults.ini` (`DefaultServerUrl=http://YOUR_SERVER_IP:5050/`) next to `ArmajetLauncher.exe` so players don't have to type the server address manually. Server operators can also place `ArmajetRevival.dll` and `bepinex-pack.zip` inside `ArmajetServer\files\` for automatic over-the-air launcher updates.
 
 ---
 
@@ -168,6 +174,7 @@ Follow these steps on **every friend's / non-host PC**:
 | :--- | :--- |
 | `ArmajetServer/` | `.NET 8.0` ASP.NET Core sunucusu (`5050/TCP`). Hesapları (`players.json`), ekipman/envanter/mağaza verilerini, statik oyun verisini (`StaticData.dat`), CDN dosyalarını (`StreamingAssets`), oda listesini, eşleştirmeyi ve Socket.IO parti sistemini yönetir. |
 | `ArmajetClientMod/` | `.NET 6.0` BepInEx 6 (IL2CPP) istemci eklentisi (`ArmajetRevival.dll`). Oyunun API/CDN/WebSocket adreslerini `armajet_server.ini` üzerinden yönlendirir, çok oyunculu yerel/LAN sunucu açmayı aktif eder (`1` slot yerine `8` slot, UDP `7777`), çevrimdışı ağ/odak kopma kontrollerini düzeltir ve Armory/Store/Survival/Rewards ekranlarını onarır. |
+| `ArmajetLauncher/` | `.NET 8.0` Windows WPF tek tık başlatıcı ve otomatik güncelleyici (`ArmajetLauncher.exe`). Steam'deki Armajet klasörünü otomatik bulur, BepInEx 6 + `ArmajetRevival.dll` kurulumunu/güncellemesini `ArmajetServer` (`/revival/status`, `/revival/files/*`) üzerinden yapar, `armajet_server.ini` yazar ve oyunu başlatır. |
 | `configs/host/` | **Host (Odayı ve Sunucuyu Açan)** için hazır şablon `armajet_server.ini` dosyası. |
 | `configs/player/` | **Normal Oyuncu (İstemci / Arkadaşlar)** için hazır şablon `armajet_server.ini` dosyası. |
 
@@ -288,6 +295,11 @@ Bu adımlar **Host dışındaki her arkadaşın bilgisayarında** uygulanır:
   dotnet build .\ArmajetClientMod\ArmajetClientMod.csproj -c Release -p:GameDir="C:\Program Files (x86)\Steam\steamapps\common\Armajet"
   ```
   Çıktı dosyası: `ArmajetClientMod\bin\Release\net6.0\ArmajetRevival.dll`.
+- **Tek Dosya `ArmajetLauncher.exe` Paketleme:**
+  ```powershell
+  dotnet publish .\ArmajetLauncher\ArmajetLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\dist\launcher
+  ```
+  İsteğe bağlı olarak `ArmajetLauncher.exe` yanına `launcher_defaults.ini` (`DefaultServerUrl=http://SUNUCU_IP:5050/`) koyarak arkadaşların sunucu adresi yazmadan direkt bağlanmasını sağlayabilirsiniz. Sunucu tarafında `ArmajetServer\files\` içine `ArmajetRevival.dll` ve `bepinex-pack.zip` konduğunda launcher otomatik indirip günceller.
 
 ---
 

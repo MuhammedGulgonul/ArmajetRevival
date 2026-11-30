@@ -9,7 +9,9 @@
 
 # Runtime / user-specific files (keep players.json and local configs out of git)
 ArmajetServer/players.json
+ArmajetServer/files/
 armajet_server.ini
+launcher_defaults.ini
 !configs/host/armajet_server.ini
 !configs/player/armajet_server.ini
 *.log
