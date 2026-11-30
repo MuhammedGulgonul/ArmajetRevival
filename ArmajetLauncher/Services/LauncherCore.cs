@@ -21,6 +21,7 @@ public sealed class LauncherSettings
     public string HostPublicIp { get; set; } = "AUTO";
     public int UdpPort { get; set; } = 7777;
     public string RoomCode { get; set; } = "ARMA1";
+    public string InputMode { get; set; } = "AUTO"; // "AUTO", "KEYBOARD", "GAMEPAD"
     public bool LaunchViaSteam { get; set; } = false;
 }
 
@@ -77,6 +78,7 @@ public sealed class InstallState
     public string? CurrentIniHostPublicIp { get; init; }
     public int? CurrentIniUdpPort { get; init; }
     public string? CurrentIniRoomCode { get; init; }
+    public string? CurrentIniInputMode { get; init; }
 }
 
 public sealed class ActiveRoomSummary
@@ -178,10 +180,13 @@ public static class LauncherCore
                     settings.UdpPort = state.CurrentIniUdpPort.Value;
                 if (!string.IsNullOrWhiteSpace(state.CurrentIniRoomCode))
                     settings.RoomCode = state.CurrentIniRoomCode;
+                if (!string.IsNullOrWhiteSpace(state.CurrentIniInputMode))
+                    settings.InputMode = state.CurrentIniInputMode;
             }
         }
 
         settings.Mode = settings.Mode.Equals("Host", StringComparison.OrdinalIgnoreCase) ? "Host" : "Player";
+        settings.InputMode = NormalizeInputMode(settings.InputMode);
         settings.ServerUrl = NormalizeServerUrl(settings.ServerUrl);
         if (string.IsNullOrWhiteSpace(settings.HostPublicIp))
             settings.HostPublicIp = "AUTO";
@@ -205,6 +210,16 @@ public static class LauncherCore
         {
             // Non-fatal if settings folder is read-only.
         }
+    }
+
+    public static string NormalizeInputMode(string? raw)
+    {
+        var v = (raw ?? string.Empty).Trim().ToUpperInvariant();
+        if (v is "KEYBOARD" or "KB" or "KBM" or "STANDALONE")
+            return "KEYBOARD";
+        if (v is "GAMEPAD" or "CONTROLLER" or "PAD")
+            return "GAMEPAD";
+        return "AUTO";
     }
 
     public static string NormalizeServerUrl(string? raw)
@@ -330,7 +345,7 @@ public static class LauncherCore
         bool modInstalled = File.Exists(modPath);
         string? modHash = modInstalled ? ComputeFileSha256(modPath) : null;
 
-        string? iniApiUrl = null, iniHostIp = null, iniRoom = null;
+        string? iniApiUrl = null, iniHostIp = null, iniRoom = null, iniInputMode = null;
         int? iniUdp = null;
         var iniPath = Path.Combine(root, "armajet_server.ini");
         if (File.Exists(iniPath))
@@ -350,6 +365,10 @@ public static class LauncherCore
                     else if (k.Equals("HostPublicIp", StringComparison.OrdinalIgnoreCase)) iniHostIp = v;
                     else if (k.Equals("UdpPort", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out int port)) iniUdp = port;
                     else if (k.Equals("RoomCode", StringComparison.OrdinalIgnoreCase)) iniRoom = v;
+                    else if (k.Equals("InputMode", StringComparison.OrdinalIgnoreCase)) iniInputMode = NormalizeInputMode(v);
+                    else if (k.Equals("ForceKeyboardMouse", StringComparison.OrdinalIgnoreCase) &&
+                             (v.Equals("true", StringComparison.OrdinalIgnoreCase) || v == "1"))
+                        iniInputMode = "KEYBOARD";
                 }
             }
             catch { }
@@ -364,7 +383,8 @@ public static class LauncherCore
             CurrentIniApiUrl = iniApiUrl,
             CurrentIniHostPublicIp = iniHostIp,
             CurrentIniUdpPort = iniUdp,
-            CurrentIniRoomCode = iniRoom
+            CurrentIniRoomCode = iniRoom,
+            CurrentIniInputMode = iniInputMode
         };
     }
 
@@ -774,6 +794,7 @@ public static class LauncherCore
     {
         var iniPath = Path.Combine(gameDir, "armajet_server.ini");
         int udp = settings.UdpPort is > 0 and <= 65535 ? settings.UdpPort : 7777;
+        string inputMode = NormalizeInputMode(settings.InputMode);
         string content;
 
         if (settings.Mode.Equals("Host", StringComparison.OrdinalIgnoreCase))
@@ -785,7 +806,8 @@ public static class LauncherCore
                 $"ApiUrl={targetApiUrl}\r\n" +
                 $"HostPublicIp={hostIp}\r\n" +
                 $"UdpPort={udp}\r\n" +
-                $"RoomCode={code}\r\n";
+                $"RoomCode={code}\r\n" +
+                $"InputMode={inputMode}\r\n";
         }
         else
         {
@@ -793,7 +815,8 @@ public static class LauncherCore
                 "# Armajet Revival Player Config (Managed by ArmajetLauncher)\r\n" +
                 $"ApiUrl={targetApiUrl}\r\n" +
                 $"UdpPort={udp}\r\n" +
-                "RoomCode=AUTO\r\n";
+                "RoomCode=AUTO\r\n" +
+                $"InputMode={inputMode}\r\n";
         }
 
         File.WriteAllText(iniPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));

@@ -65,6 +65,18 @@ public partial class MainWindow : Window
         UdpPortBox.Text = _settings.UdpPort.ToString();
         GameDirBox.Text = _settings.GameDir;
         LaunchViaSteamCheck.IsChecked = _settings.LaunchViaSteam;
+
+        var targetInput = LauncherCore.NormalizeInputMode(_settings.InputMode);
+        foreach (ComboBoxItem item in InputModeCombo.Items)
+        {
+            if (string.Equals(item.Tag?.ToString(), targetInput, StringComparison.OrdinalIgnoreCase))
+            {
+                InputModeCombo.SelectedItem = item;
+                break;
+            }
+        }
+        if (InputModeCombo.SelectedIndex < 0)
+            InputModeCombo.SelectedIndex = 0;
     }
 
     private void SyncUiToSettings()
@@ -77,6 +89,7 @@ public partial class MainWindow : Window
             _settings.UdpPort = port;
         _settings.GameDir = GameDirBox.Text.Trim();
         _settings.LaunchViaSteam = LaunchViaSteamCheck.IsChecked == true;
+        _settings.InputMode = (InputModeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "AUTO";
     }
 
     private void UpdateModeVisibility()
@@ -396,6 +409,13 @@ public partial class MainWindow : Window
         {
             UseShellExecute = true
         });
+    }
+
+    private void InputModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_uiReady) return;
+        SyncUiToSettings();
+        LauncherCore.SaveSettings(_settings);
     }
 
     private void CopyIpBtn_Click(object sender, RoutedEventArgs e)

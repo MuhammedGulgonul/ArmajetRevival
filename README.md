@@ -119,6 +119,9 @@ Follow these steps on **every friend's / non-host PC**:
 | `HostPublicIp` | Host only | `AUTO` | IPv4 advertised to remote friends for UDP match traffic. `AUTO` prioritizes Radmin VPN (`26.x.x.x` / `"Radmin"` interface), then local LAN IPv4. |
 | `UdpPort` | Host | `7777` | Base UDP game port bound by `NetcodeIO.NET.Server` (`0.0.0.0:UdpPort..UdpPort+20`). |
 | `RoomCode` | Host | `ARMA1` | 5-character custom room code registered on `/revival/host/register` (`AUTO` assigns `ARMA1` for UID `1001`, otherwise `RMxxx`). |
+| `InputMode` | Host & Player | `AUTO` | Controls active input switching: `AUTO` (anti-flicker debounce preventing ghost controller/mouse bumps), `KEYBOARD` (lock KB+Mouse), or `GAMEPAD` (lock controller). |
+
+> **Tip — Changing Server IP in `ArmajetLauncher.exe`:** Open the **Oyuncu (Sunucuya Katıl)** tab, enter any server IP/URL (e.g. `26.x.x.x` or `http://host:5050/`) into the **Sunucu Adresi** box, and click **Kontrol Et** or **KUR VE OYNA**. To distribute a pre-configured launcher for your server, place a `launcher_defaults.ini` (`DefaultServerUrl=http://YOUR_SERVER_IP:5050/`) next to `ArmajetLauncher.exe`.
 
 ---
 
@@ -278,6 +281,9 @@ Bu adımlar **Host dışındaki her arkadaşın bilgisayarında** uygulanır:
 | `HostPublicIp` | Sadece Host | `AUTO` | Uzaktaki arkadaşların UDP oyun bağlantısı kuracağı Host IP adresi. `AUTO` ayarı önce Radmin VPN (`26.x.x.x` / `"Radmin"`), yoksa yerel LAN IP'sini seçer. |
 | `UdpPort` | Host | `7777` | `NetcodeIO.NET.Server` tarafından dinlenen başlangıç UDP portu (`0.0.0.0:UdpPort..UdpPort+20`). |
 | `RoomCode` | Host | `ARMA1` | `/revival/host/register` için 5 karakterlik oda kodu (`AUTO` seçilirse UID `1001` için `ARMA1`, diğerleri için `RMxxx` atanır). |
+| `InputMode` | Host & Normal Oyuncu | `AUTO` | Giriş cihazı kilidi: `AUTO` (hayalet kol/fare dokunuşu titremesini önler), `KEYBOARD` (yalnızca klavye+fare), `GAMEPAD` (yalnızca oyun kolu). |
+
+> **İpucu — Launcher Üzerinden IP Değiştirme:** `ArmajetLauncher.exe` açıldığında **Oyuncu (Sunucuya Katıl)** sekmesindeki **Sunucu Adresi** kutusuna bağlanmak istediğiniz sunucu IP'sini/adresini yazıp **Kontrol Et** veya **KUR VE OYNA** demeniz yeterlidir (port yazılmazsa `:5050` otomatik eklenir). Kendi sunucunuz için hazır paket dağıtıyorsanız `ArmajetLauncher.exe` yanına `launcher_defaults.ini` (`DefaultServerUrl=http://SUNUCU_IP:5050/`) koyabilirsiniz.
 
 ---
 

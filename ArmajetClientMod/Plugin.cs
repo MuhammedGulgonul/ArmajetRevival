@@ -40,6 +40,7 @@ using Source.Core.WebServices.Responses;
 using Source.Core.WebServices.Responses.User;
 using Source.Game.Data;
 using Source.Game.Home;
+using Source.Game.InputDevices;
 using Source.Game.UI.Gameplay;
 using Source.Game.UI.Gameplay.Reconnect;
 using Source.Game.UI.Menus;
@@ -82,7 +83,7 @@ public sealed class Plugin : BasePlugin
     {
         Logger = Log;
         ConfigData = RevivalConfig.LoadOrCreate(Path.Combine(Paths.GameRootPath, "armajet_server.ini"));
-        Logger.LogInfo($"Armajet Revival loaded. ApiUrl={ConfigData.ApiUrl}, HostPublicIp={ConfigData.HostPublicIp}, UdpPort={ConfigData.UdpPort}, RoomCode={ConfigData.RoomCode}");
+        Logger.LogInfo($"Armajet Revival loaded. ApiUrl={ConfigData.ApiUrl}, HostPublicIp={ConfigData.HostPublicIp}, UdpPort={ConfigData.UdpPort}, RoomCode={ConfigData.RoomCode}, InputMode={ConfigData.InputMode}");
 
         var harmony = new Harmony("com.armajet.revival");
         harmony.PatchAll(typeof(Patches));
@@ -1094,6 +1095,17 @@ internal sealed class RevivalConfig
     public string HostPublicIp { get; set; } = "127.0.0.1";
     public int UdpPort { get; set; } = 7777;
     public string RoomCode { get; set; } = "AUTO";
+    public string InputMode { get; set; } = "AUTO";
+
+    public static string NormalizeInputMode(string? raw)
+    {
+        var v = (raw ?? string.Empty).Trim().ToUpperInvariant();
+        if (v is "KEYBOARD" or "KB" or "KBM" or "STANDALONE")
+            return "KEYBOARD";
+        if (v is "GAMEPAD" or "CONTROLLER" or "PAD")
+            return "GAMEPAD";
+        return "AUTO";
+    }
 
     public static RevivalConfig LoadOrCreate(string path)
     {
@@ -1107,7 +1119,8 @@ internal sealed class RevivalConfig
                 $"ApiUrl={cfg.ApiUrl}\r\n" +
                 $"HostPublicIp=AUTO\r\n" +
                 $"UdpPort={cfg.UdpPort}\r\n" +
-                $"RoomCode={cfg.RoomCode}\r\n");
+                $"RoomCode={cfg.RoomCode}\r\n" +
+                $"InputMode={cfg.InputMode}\r\n");
             return cfg;
         }
 
@@ -1134,6 +1147,11 @@ internal sealed class RevivalConfig
                 cfg.UdpPort = port;
             else if (k.Equals("RoomCode", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
                 cfg.RoomCode = v.ToUpperInvariant();
+            else if (k.Equals("InputMode", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
+                cfg.InputMode = NormalizeInputMode(v);
+            else if (k.Equals("ForceKeyboardMouse", StringComparison.OrdinalIgnoreCase) &&
+                     (v.Equals("true", StringComparison.OrdinalIgnoreCase) || v == "1"))
+                cfg.InputMode = "KEYBOARD";
         }
         return cfg;
     }
@@ -3210,6 +3228,79 @@ internal static class Patches
             Plugin.Logger.LogInfo($"JoinCustomGameController.OnEnable -> btnInteractable={__instance?._joinGameButton?.interactable}");
         }
         catch { }
+    }
+
+    private static UIInputController.InputType _lastLoggedInputType = UIInputController.InputType.Standalone;
+    private static bool _hasLoggedInputType;
+    private static UIInputController.InputType _pendingInputType = UIInputController.InputType.Standalone;
+    private static int _pendingInputFrames;
+    private static long _pendingInputSinceMs;
+
+    [HarmonyPatch(typeof(UIInputController), nameof(UIInputController.Initialize))]
+    [HarmonyPostfix]
+    private static void UIInputInitializePostfix(UIInputController __instance)
+    {
+        if (__instance == null) return;
+        if (Plugin.ConfigData.InputMode == "KEYBOARD")
+            __instance.ForceStandaloneInput = true;
+        else if (Plugin.ConfigData.InputMode == "GAMEPAD")
+            __instance.ForceStandaloneInput = false;
+    }
+
+    [HarmonyPatch(typeof(UIInputController), "ChooseActiveInput")]
+    [HarmonyPostfix]
+    private static void UIInputChooseActiveInputPostfix(UIInputController __instance, ref UIInputController.InputType __result)
+    {
+        if (__instance == null) return;
+
+        var mode = Plugin.ConfigData.InputMode;
+        if (mode == "KEYBOARD")
+        {
+            __instance.ForceStandaloneInput = true;
+            __result = UIInputController.InputType.Standalone;
+            return;
+        }
+        if (mode == "GAMEPAD")
+        {
+            __instance.ForceStandaloneInput = false;
+            __result = UIInputController.InputType.Gamepad;
+            return;
+        }
+
+        // AUTO mode: require sustained input across >= 6 frames or >= 120 ms before switching active device
+        var current = __instance.ActiveInput;
+        if (__result == current)
+        {
+            _pendingInputFrames = 0;
+            _pendingInputSinceMs = 0;
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (_pendingInputFrames == 0 || _pendingInputType != __result)
+        {
+            _pendingInputType = __result;
+            _pendingInputFrames = 1;
+            _pendingInputSinceMs = now;
+            __result = current;
+            return;
+        }
+
+        _pendingInputFrames++;
+        if (_pendingInputFrames < 6 && (now - _pendingInputSinceMs) < 120)
+        {
+            __result = current;
+            return;
+        }
+
+        _pendingInputFrames = 0;
+        _pendingInputSinceMs = 0;
+        if (!_hasLoggedInputType || _lastLoggedInputType != __result)
+        {
+            _hasLoggedInputType = true;
+            _lastLoggedInputType = __result;
+            Plugin.Logger.LogInfo($"[Input] ActiveInput switched: {current} -> {__result}");
+        }
     }
 }
 
