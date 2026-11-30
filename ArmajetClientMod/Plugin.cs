@@ -25,6 +25,7 @@ using NetcodeIO.NET.Utils.IO;
 using SBM.Matchmaking.Data;
 using SBM.WebServices.Data;
 using Source.Core.ArmajetClientService;
+using Source.Core.AssetBundleServices;
 using Source.Core.Boot;
 using Source.Core.Caches;
 using Source.Core.Connectivity;
@@ -42,6 +43,7 @@ using Source.Core.WebServices.Responses.User;
 using Source.Game.Data;
 using Source.Game.Home;
 using Source.Game.InputDevices;
+using Source.Game.Objects.Pawns.View;
 using Source.Game.Objects.Weapons;
 using Source.Game.UI.Gameplay;
 using Source.Game.UI.Gameplay.Reconnect;
@@ -69,6 +71,7 @@ public sealed class Plugin : BasePlugin
     internal static MatcherService? LastMatcherService;
     internal static PartyService? LastPartyService;
     internal static NeonService? LastNeonService;
+    internal static AssetBundleService? LastAssetBundleService;
     internal static double ServerClockOffsetSeconds;
     internal static string? PendingAutoQuickPlayRoomCode;
     internal static long PendingAutoQuickPlayTickMs;
@@ -2593,64 +2596,116 @@ internal static class Patches
             Plugin.ReportSurvivalWave(__instance.GameInstance, __instance.Wave);
     }
 
+    private const string BlacktuskKrimsonTexAssetPath = "assets/contents/weapons/primary/blacktusk/blacktusklegendary04/lr/lr_blacktusk_32_d_tex.tga";
+    private const string BlacktuskKrimsonTexName = "LR_Blacktusk_32_D_Tex";
     private static Texture2D? _cachedBlacktuskKrimsonTex;
+    private static readonly HashSet<string> _loggedBlacktuskMaterials = new(System.StringComparer.OrdinalIgnoreCase);
     private static bool _loggedBlacktuskKrimsonFix;
     private static bool _loggedBlacktuskKrimsonMiss;
 
-    [HarmonyPatch(typeof(VisualWeapon), nameof(VisualWeapon.SetMaterial), typeof(Material))]
+    [HarmonyPatch(typeof(AssetBundleService), nameof(AssetBundleService.Initialize))]
     [HarmonyPrefix]
-    private static void VisualWeaponSetMaterialPrefix(Material material)
+    private static void AssetBundleServiceInitializePrefix(AssetBundleService __instance)
     {
-        if (material == null)
+        if (__instance != null)
+            Plugin.LastAssetBundleService = __instance;
+    }
+
+    private static Texture2D? TryLoadTextureFromBundle(AssetBundle? bundle)
+    {
+        if (bundle == null || bundle.Pointer == IntPtr.Zero)
+            return null;
+
+        bool hasPath = bundle.Contains(BlacktuskKrimsonTexAssetPath);
+        bool hasName = !hasPath && bundle.Contains(BlacktuskKrimsonTexName);
+        if (!hasPath && !hasName)
+            return null;
+
+        var texType = Il2CppType.Of<Texture2D>();
+        string key = hasPath ? BlacktuskKrimsonTexAssetPath : BlacktuskKrimsonTexName;
+        var req = bundle.LoadAssetAsync(key, texType);
+        var tex = req?.asset?.TryCast<Texture2D>();
+        if (tex == null)
+            tex = bundle.LoadAsset(key, texType)?.TryCast<Texture2D>();
+
+        if (tex != null)
+        {
+            tex.hideFlags |= HideFlags.DontUnloadUnusedAsset;
+            return tex;
+        }
+
+        return null;
+    }
+
+    private static Texture2D? ResolveBlacktuskKrimsonTexture()
+    {
+        if (_cachedBlacktuskKrimsonTex != null
+            && _cachedBlacktuskKrimsonTex.Pointer != IntPtr.Zero
+            && (bool)_cachedBlacktuskKrimsonTex)
+        {
+            return _cachedBlacktuskKrimsonTex;
+        }
+
+        var loadedBundles = Plugin.LastAssetBundleService?.LoadedAssetBundles;
+        if (loadedBundles != null && loadedBundles.TryGetValue("weapons_shared", out var loaded) && loaded?.Bundle != null)
+        {
+            _cachedBlacktuskKrimsonTex = TryLoadTextureFromBundle(loaded.Bundle);
+            if (_cachedBlacktuskKrimsonTex != null)
+                return _cachedBlacktuskKrimsonTex;
+        }
+
+        var bundles = AssetBundle.GetAllLoadedAssetBundles_Native();
+        if (bundles != null)
+        {
+            for (int i = 0; i < bundles.Length; i++)
+            {
+                _cachedBlacktuskKrimsonTex = TryLoadTextureFromBundle(bundles[i]);
+                if (_cachedBlacktuskKrimsonTex != null)
+                    return _cachedBlacktuskKrimsonTex;
+            }
+        }
+
+        return null;
+    }
+
+    private static void FixBlacktuskKrimsonMaterial(Material? material, string source)
+    {
+        if (material == null || material.Pointer == IntPtr.Zero)
             return;
 
         try
         {
-            if (!string.Equals(material.name, "LR_Mat_Blacktusk32", StringComparison.OrdinalIgnoreCase))
+            string matName = material.name ?? "";
+            if (matName.IndexOf("Blacktusk", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                if (_loggedBlacktuskMaterials.Add(source + "|" + matName))
+                    Plugin.Logger.LogInfo($"[SkinFix] Seen mat='{matName}' curTex='{material.mainTexture?.name ?? "<null>"}' via {source}");
+            }
+
+            if (!matName.StartsWith("LR_Mat_Blacktusk32", StringComparison.OrdinalIgnoreCase))
                 return;
 
             var curTex = material.mainTexture;
-            if (curTex != null && string.Equals(curTex.name, "LR_Blacktusk_32_D_Tex", StringComparison.OrdinalIgnoreCase))
+            if (curTex != null && string.Equals(curTex.name, BlacktuskKrimsonTexName, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            if (_cachedBlacktuskKrimsonTex == null)
+            var tex32 = ResolveBlacktuskKrimsonTexture();
+            if (tex32 != null)
             {
-                var bundles = AssetBundle.GetAllLoadedAssetBundles_Native();
-                if (bundles != null)
-                {
-                    for (int i = 0; i < bundles.Length; i++)
-                    {
-                        var bundle = bundles[i];
-                        if (bundle == null) continue;
-                        var bname = bundle.name ?? "";
-                        if (!bname.Contains("weapons_shared", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        var texType = Il2CppType.Of<Texture2D>();
-                        var loaded = bundle.LoadAsset("LR_Blacktusk_32_D_Tex", texType)?.TryCast<Texture2D>()
-                                     ?? bundle.LoadAsset("assets/contents/weapons/primary/blacktusk/blacktusklegendary04/lr/lr_blacktusk_32_d_tex.tga", texType)?.TryCast<Texture2D>();
-                        if (loaded != null)
-                        {
-                            _cachedBlacktuskKrimsonTex = loaded;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (_cachedBlacktuskKrimsonTex != null)
-            {
-                material.mainTexture = _cachedBlacktuskKrimsonTex;
+                material.mainTexture = tex32;
+                material.SetTexture("_MainTex", tex32);
                 if (!_loggedBlacktuskKrimsonFix)
                 {
                     _loggedBlacktuskKrimsonFix = true;
-                    Plugin.Logger.LogInfo("[SkinFix] Remapped LR_Mat_Blacktusk32 (Blacktusk Krimson) -> LR_Blacktusk_32_D_Tex");
+                    Plugin.Logger.LogInfo($"[SkinFix] Remapped '{matName}' (oldTex='{curTex?.name ?? "<null>"}') -> '{tex32.name}' via {source}");
                 }
             }
             else if (!_loggedBlacktuskKrimsonMiss)
             {
                 _loggedBlacktuskKrimsonMiss = true;
-                Plugin.Logger.LogWarning("[SkinFix] Could not locate LR_Blacktusk_32_D_Tex in loaded weapons_shared AssetBundle");
+                int nativeCount = AssetBundle.GetAllLoadedAssetBundles_Native()?.Length ?? -1;
+                bool hasWeaponsShared = Plugin.LastAssetBundleService?.LoadedAssetBundles?.ContainsKey("weapons_shared") == true;
+                Plugin.Logger.LogWarning($"[SkinFix] Could not locate {BlacktuskKrimsonTexName} (nativeBundles={nativeCount}, hasWeaponsShared={hasWeaponsShared}) via {source}");
             }
         }
         catch (Exception ex)
@@ -2658,9 +2713,45 @@ internal static class Patches
             if (!_loggedBlacktuskKrimsonMiss)
             {
                 _loggedBlacktuskKrimsonMiss = true;
-                Plugin.Logger.LogWarning($"[SkinFix] VisualWeapon.SetMaterial(LR_Mat_Blacktusk32) failed: {ex.Message}");
+                Plugin.Logger.LogWarning($"[SkinFix] FixBlacktuskKrimsonMaterial via {source} failed: {ex.Message}");
             }
         }
+    }
+
+    [HarmonyPatch(typeof(PawnWeapon), "OnMaterialLoad", typeof(Material), typeof(bool))]
+    [HarmonyPrefix]
+    private static void PawnWeaponOnMaterialLoadPrefix(Material __0)
+    {
+        FixBlacktuskKrimsonMaterial(__0, "PawnWeapon.OnMaterialLoad");
+    }
+
+    [HarmonyPatch(typeof(PawnWeapon), "HandleMaterialLoaded", typeof(Material))]
+    [HarmonyPrefix]
+    private static void PawnWeaponHandleMaterialLoadedPrefix(Material __0)
+    {
+        FixBlacktuskKrimsonMaterial(__0, "PawnWeapon.HandleMaterialLoaded");
+    }
+
+    [HarmonyPatch(typeof(PawnView), "OnWeaponMaterialLoaded", typeof(Material))]
+    [HarmonyPrefix]
+    private static void PawnViewOnWeaponMaterialLoadedPrefix(Material __0)
+    {
+        FixBlacktuskKrimsonMaterial(__0, "PawnView.OnWeaponMaterialLoaded");
+    }
+
+    [HarmonyPatch(typeof(VisualWeapon), nameof(VisualWeapon.SetMaterial), typeof(Material))]
+    [HarmonyPrefix]
+    private static void VisualWeaponSetMaterialPrefix(Material __0)
+    {
+        FixBlacktuskKrimsonMaterial(__0, "VisualWeapon.SetMaterial.Pre");
+    }
+
+    [HarmonyPatch(typeof(VisualWeapon), nameof(VisualWeapon.SetMaterial), typeof(Material))]
+    [HarmonyPostfix]
+    private static void VisualWeaponSetMaterialPostfix(VisualWeapon __instance)
+    {
+        var sharedMat = __instance?._renderer?.sharedMaterial;
+        FixBlacktuskKrimsonMaterial(sharedMat, "VisualWeapon.SetMaterial.Post");
     }
 
     private static bool IsCompetitiveVersusOrCustomMode(ArmajetGameCore? core)
