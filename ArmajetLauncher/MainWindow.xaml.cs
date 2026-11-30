@@ -113,11 +113,11 @@ public partial class MainWindow : Window
 
         var state = LauncherCore.InspectInstallState(GameDirBox.Text);
 
-        GameFoundText.Text = state.GameFound ? "Oyun: Bulundu" : "Oyun: Bulunamadı";
+        GameFoundText.Text = state.GameFound ? "Game: Found" : "Game: Not Found";
         GameFoundText.Foreground = state.GameFound ? OnlineBrush : OfflineBrush;
         InstallSteamBtn.Visibility = state.GameFound ? Visibility.Collapsed : Visibility.Visible;
 
-        BepInExText.Text = state.BepInExInstalled ? "BepInEx 6: Kurulu" : "BepInEx 6: Eksik";
+        BepInExText.Text = state.BepInExInstalled ? "BepInEx 6: Installed" : "BepInEx 6: Missing";
         BepInExText.Foreground = state.BepInExInstalled ? OnlineBrush : WarnBrush;
 
         bool modUpdateAvailable = state.ModInstalled &&
@@ -128,38 +128,38 @@ public partial class MainWindow : Window
 
         if (!state.ModInstalled)
         {
-            ModText.Text = "ArmajetRevival.dll: Eksik";
+            ModText.Text = "ArmajetRevival.dll: Missing";
             ModText.Foreground = WarnBrush;
         }
         else if (modUpdateAvailable)
         {
-            ModText.Text = "ArmajetRevival.dll: Güncelleme Var";
+            ModText.Text = "ArmajetRevival.dll: Update Available";
             ModText.Foreground = WarnBrush;
         }
         else
         {
-            ModText.Text = "ArmajetRevival.dll: Güncel";
+            ModText.Text = "ArmajetRevival.dll: Up to Date";
             ModText.Foreground = OnlineBrush;
         }
 
         if (!state.GameFound)
         {
-            PlayBtn.Content = "OYUN KLASÖRÜ SEÇ";
+            PlayBtn.Content = "SELECT GAME FOLDER";
             PlayBtn.IsEnabled = !_isBusy;
         }
         else if (!state.BepInExInstalled || !state.ModInstalled)
         {
-            PlayBtn.Content = "KUR VE OYNA";
+            PlayBtn.Content = "INSTALL & PLAY";
             PlayBtn.IsEnabled = !_isBusy;
         }
         else if (modUpdateAvailable)
         {
-            PlayBtn.Content = "GÜNCELLE VE OYNA";
+            PlayBtn.Content = "UPDATE & PLAY";
             PlayBtn.IsEnabled = !_isBusy;
         }
         else
         {
-            PlayBtn.Content = "OYNA";
+            PlayBtn.Content = "PLAY";
             PlayBtn.IsEnabled = !_isBusy;
         }
 
@@ -176,31 +176,31 @@ public partial class MainWindow : Window
 
         if (running)
         {
-            LocalServerStateText.Text = "Yerel ArmajetServer: Çalışıyor (Port 5050)";
+            LocalServerStateText.Text = "Local ArmajetServer: Running (Port 5050)";
             LocalServerStateText.Foreground = OnlineBrush;
-            ToggleLocalServerBtn.Content = "Sunucuyu Durdur";
+            ToggleLocalServerBtn.Content = "Stop Server";
             ToggleLocalServerBtn.IsEnabled = !_isBusy;
         }
         else if (serverExe != null)
         {
-            LocalServerStateText.Text = "Yerel ArmajetServer: Kapalı";
+            LocalServerStateText.Text = "Local ArmajetServer: Stopped";
             LocalServerStateText.Foreground = WarnBrush;
-            ToggleLocalServerBtn.Content = "Sunucuyu Başlat";
+            ToggleLocalServerBtn.Content = "Start Server";
             ToggleLocalServerBtn.IsEnabled = !_isBusy;
         }
         else
         {
-            LocalServerStateText.Text = "Yerel ArmajetServer.exe bulunamadı";
+            LocalServerStateText.Text = "Local ArmajetServer.exe not found";
             LocalServerStateText.Foreground = MutedBrush;
-            ToggleLocalServerBtn.Content = "Sunucu Yok";
+            ToggleLocalServerBtn.Content = "No Server";
             ToggleLocalServerBtn.IsEnabled = false;
         }
 
         var ips = LauncherCore.DetectLocalNetworkIps();
         _detectedBestIp = ips.FirstOrDefault()?.Ip;
         DetectedIpText.Text = ips.Count > 0
-            ? $"Arkadaşlarının gireceği IP: {ips[0]}"
-            : "Algılanan Ağ IP: Bulunamadı (Radmin VPN veya LAN açık mı?)";
+            ? $"Share this IP with friends: {ips[0]}"
+            : "Detected Network IP: Not found (is Radmin VPN or LAN connected?)";
         CopyIpBtn.IsEnabled = !string.IsNullOrEmpty(_detectedBestIp);
     }
 
@@ -217,8 +217,8 @@ public partial class MainWindow : Window
             if (status.Online)
             {
                 ServerDot.Fill = OnlineBrush;
-                ServerStatusText.Text = $"Sunucu Çevrimiçi ({status.PingMs} ms)";
-                ServerMetaText.Text = $"Sürüm: {status.Version ?? "?"}  |  Aktif Oda: {status.ActiveRooms}";
+                ServerStatusText.Text = $"Server Online ({status.PingMs} ms)";
+                ServerMetaText.Text = $"Version: {status.Version ?? "?"}  |  Active Rooms: {status.ActiveRooms}";
 
                 if (status.Rooms.Count > 0)
                 {
@@ -227,16 +227,16 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    ActiveRoomsText.Text = "Şu an açık oda yok (oyun içinden oda kurabilirsiniz)";
+                    ActiveRoomsText.Text = "No active rooms right now (you can host one in-game)";
                     ActiveRoomsText.Foreground = MutedBrush;
                 }
             }
             else
             {
                 ServerDot.Fill = OfflineBrush;
-                ServerStatusText.Text = "Sunucuya Ulaşılamıyor";
+                ServerStatusText.Text = "Server Unreachable";
                 ServerMetaText.Text = string.IsNullOrWhiteSpace(status.ErrorMessage) ? url : status.ErrorMessage;
-                ActiveRoomsText.Text = "Sunucu bağlantısı yok";
+                ActiveRoomsText.Text = "No server connection";
                 ActiveRoomsText.Foreground = OfflineBrush;
             }
 
@@ -300,7 +300,7 @@ public partial class MainWindow : Window
             }
         }
 
-        SetBusy(true, "Sunucu ve dosyalar kontrol ediliyor...");
+        SetBusy(true, "Checking server and files...");
         try
         {
             await RefreshServerStatusAsync();
@@ -317,18 +317,18 @@ public partial class MainWindow : Window
 
             if (launchAfter)
             {
-                ProgressLabel.Text = "Armajet başlatılıyor...";
+                ProgressLabel.Text = "Launching Armajet...";
                 LauncherCore.LaunchGame(_settings);
-                ProgressLabel.Text = "Armajet başlatıldı. İyi oyunlar!";
+                ProgressLabel.Text = "Armajet launched. Have fun!";
             }
             else
             {
-                ProgressLabel.Text = "Kurulum ve güncelleme tamamlandı.";
+                ProgressLabel.Text = "Install and update complete.";
             }
         }
         catch (Exception ex)
         {
-            ProgressLabel.Text = "Hata oluştu.";
+            ProgressLabel.Text = "An error occurred.";
             MessageBox.Show(this, ex.Message, "Armajet Revival Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
@@ -341,7 +341,7 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "Armajet Oyun Klasörünü Seçin (Armajet.exe içeren klasör)"
+            Title = "Select your Armajet game folder (containing Armajet.exe)"
         };
         if (Directory.Exists(GameDirBox.Text))
             dialog.InitialDirectory = GameDirBox.Text;
@@ -351,8 +351,8 @@ public partial class MainWindow : Window
             if (!LauncherCore.IsValidArmajetDir(dialog.FolderName))
             {
                 MessageBox.Show(this,
-                    "Seçilen klasörde 'Armajet.exe' bulunamadı.\nLütfen Steam'deki Armajet klasörünü seçin.",
-                    "Geçersiz Klasör", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "'Armajet.exe' was not found in the selected folder.\nPlease select your Steam Armajet installation folder.",
+                    "Invalid Folder", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             GameDirBox.Text = dialog.FolderName;
@@ -385,9 +385,9 @@ public partial class MainWindow : Window
         ServerUrlBox.Text = LauncherCore.NormalizeServerUrl(ServerUrlBox.Text);
         SyncUiToSettings();
         LauncherCore.SaveSettings(_settings);
-        ProgressLabel.Text = "Sunucu kontrol ediliyor...";
+        ProgressLabel.Text = "Checking server...";
         await RefreshServerStatusAsync();
-        ProgressLabel.Text = _lastStatus?.Online == true ? "Sunucu bağlantısı başarılı." : "Sunucuya ulaşılamadı.";
+        ProgressLabel.Text = _lastStatus?.Online == true ? "Server connection OK." : "Could not reach server.";
     }
 
     private void BrowseGameDirBtn_Click(object sender, RoutedEventArgs e) => BrowseForGameDir();
@@ -423,7 +423,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_detectedBestIp))
         {
             Clipboard.SetText($"http://{_detectedBestIp}:5050/");
-            ProgressLabel.Text = $"Sunucu adresi kopyalandı: http://{_detectedBestIp}:5050/";
+            ProgressLabel.Text = $"Copied server URL: http://{_detectedBestIp}:5050/";
         }
     }
 
@@ -439,7 +439,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Sunucu Durdurulamadı", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, ex.Message, "Failed to Stop Server", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         else
@@ -457,7 +457,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Sunucu Başlatılamadı", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, ex.Message, "Failed to Start Server", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
         await RefreshServerStatusAsync();
@@ -476,8 +476,8 @@ public partial class MainWindow : Window
             return;
 
         var res = MessageBox.Show(this,
-            "BepInEx 6 ve Armajet Revival modu oyun klasöründen kaldırılacak.\nOrijinal Armajet dosyalarına dokunulmayacak. Devam edilsin mi?",
-            "Modu Kaldır", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            "This will remove BepInEx 6 and the Armajet Revival mod from your game folder.\nOriginal Armajet files will not be touched. Continue?",
+            "Uninstall Mod", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
         if (res != MessageBoxResult.Yes)
             return;
@@ -485,12 +485,12 @@ public partial class MainWindow : Window
         try
         {
             LauncherCore.UninstallMod(_settings.GameDir);
-            ProgressLabel.Text = "Mod kaldırıldı. Oyun orijinal haline döndü.";
+            ProgressLabel.Text = "Mod uninstalled. Game restored to vanilla.";
             RefreshLocalUiState();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Kaldırma Hatası", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, ex.Message, "Uninstall Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }

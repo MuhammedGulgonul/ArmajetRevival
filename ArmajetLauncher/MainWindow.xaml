@@ -274,14 +274,14 @@
                     <TextBlock Text="ARMAJET" FontSize="22" FontWeight="ExtraBold" Foreground="#F8FAFC"/>
                     <TextBlock Text=" REVIVAL" FontSize="22" FontWeight="ExtraBold" Foreground="#00D4FF"/>
                 </StackPanel>
-                <TextBlock Text="Tek Tık Kurulum &amp; Başlatıcı" FontSize="12.5" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
+                <TextBlock Text="One-Click Installer &amp; Launcher" FontSize="12.5" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
             </StackPanel>
 
             <Border Grid.Column="1" Background="#131B2E" BorderBrush="#22304D" BorderThickness="1" CornerRadius="8" Padding="12,8" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse x:Name="ServerDot" Width="10" Height="10" Fill="#EF4444" Margin="0,0,8,0"/>
                     <StackPanel>
-                        <TextBlock x:Name="ServerStatusText" Text="Sunucu Kontrol Ediliyor..." FontSize="12.5" FontWeight="SemiBold" Foreground="#F1F5F9"/>
+                        <TextBlock x:Name="ServerStatusText" Text="Checking server..." FontSize="12.5" FontWeight="SemiBold" Foreground="#F1F5F9"/>
                         <TextBlock x:Name="ServerMetaText" Text="—" FontSize="11" Foreground="{StaticResource MutedBrush}"/>
                     </StackPanel>
                 </StackPanel>
@@ -296,9 +296,9 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <RadioButton x:Name="ModePlayerRadio" Grid.Column="0" Style="{StaticResource SegmentRadio}"
-                             Content="Oyuncu (Sunucuya Katıl)" IsChecked="True" Checked="ModeRadio_Checked"/>
+                             Content="Player (Join Server)" IsChecked="True" Checked="ModeRadio_Checked"/>
                 <RadioButton x:Name="ModeHostRadio" Grid.Column="1" Style="{StaticResource SegmentRadio}"
-                             Content="Host (Kendi Sunucum)" Checked="ModeRadio_Checked"/>
+                             Content="Host (Local Server)" Checked="ModeRadio_Checked"/>
             </Grid>
         </Border>
 
@@ -308,11 +308,11 @@
                 <!-- Card 1: Server Settings -->
                 <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
                     <StackPanel>
-                        <TextBlock Text="SUNUCU BAĞLANTISI" FontSize="11.5" FontWeight="Bold" Foreground="#00D4FF" Margin="0,0,0,10"/>
+                        <TextBlock Text="SERVER CONNECTION" FontSize="11.5" FontWeight="Bold" Foreground="#00D4FF" Margin="0,0,0,10"/>
 
                         <!-- Player Panel -->
                         <StackPanel x:Name="PlayerPanel">
-                            <TextBlock Text="Sunucu Adresi (IP veya URL)" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,0,6"/>
+                            <TextBlock Text="Server Address (IP or URL)" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,0,6"/>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -321,15 +321,15 @@
                                 <TextBox x:Name="ServerUrlBox" Grid.Column="0" Style="{StaticResource DarkTextBox}"
                                          LostFocus="ServerUrlBox_LostFocus"/>
                                 <Button x:Name="CheckServerBtn" Grid.Column="1" Style="{StaticResource SecondaryButton}"
-                                        Content="Kontrol Et" Margin="8,0,0,0" Click="CheckServerBtn_Click"/>
+                                        Content="Check" Margin="8,0,0,0" Click="CheckServerBtn_Click"/>
                             </Grid>
-                            <TextBlock Text="Örn: 26.x.x.x:5050 veya sunucu.ornek.com:5050 (port yazılmazsa :5050 eklenir)"
+                            <TextBlock Text="e.g. 26.x.x.x:5050 or server.example.com:5050 (defaults to :5050 if omitted)"
                                        FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,10"/>
 
                             <Border Background="#0E1525" BorderBrush="#1F2D49" BorderThickness="1" CornerRadius="6" Padding="10,8">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Aktif Odalar: " FontSize="12" FontWeight="SemiBold" Foreground="#CBD5E1"/>
-                                    <TextBlock x:Name="ActiveRoomsText" Text="Henüz kontrol edilmedi" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                                    <TextBlock Text="Active Rooms: " FontSize="12" FontWeight="SemiBold" Foreground="#CBD5E1"/>
+                                    <TextBlock x:Name="ActiveRoomsText" Text="Not checked yet" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -343,12 +343,12 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock x:Name="LocalServerStateText" Text="Yerel ArmajetServer durumu kontrol ediliyor..." FontSize="12.5" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="DetectedIpText" Text="Algılanan Ağ IP: —" FontSize="11.5" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="LocalServerStateText" Text="Checking local ArmajetServer status..." FontSize="12.5" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="DetectedIpText" Text="Detected Network IP: —" FontSize="11.5" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="CopyIpBtn" Style="{StaticResource SecondaryButton}" Content="IP Kopyala" Margin="0,0,8,0" Click="CopyIpBtn_Click"/>
-                                        <Button x:Name="ToggleLocalServerBtn" Style="{StaticResource SecondaryButton}" Content="Sunucuyu Başlat" Click="ToggleLocalServerBtn_Click"/>
+                                        <Button x:Name="CopyIpBtn" Style="{StaticResource SecondaryButton}" Content="Copy IP" Margin="0,0,8,0" Click="CopyIpBtn_Click"/>
+                                        <Button x:Name="ToggleLocalServerBtn" Style="{StaticResource SecondaryButton}" Content="Start Server" Click="ToggleLocalServerBtn_Click"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -360,11 +360,11 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                    <TextBlock Text="HostPublicIp (AUTO önerilir)" FontSize="12" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+                                    <TextBlock Text="HostPublicIp (AUTO recommended)" FontSize="12" Foreground="#CBD5E1" Margin="0,0,0,4"/>
                                     <TextBox x:Name="HostPublicIpBox" Style="{StaticResource DarkTextBox}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                                    <TextBlock Text="Oda Kodu" FontSize="12" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Room Code" FontSize="12" Foreground="#CBD5E1" Margin="0,0,0,4"/>
                                     <TextBox x:Name="RoomCodeBox" Style="{StaticResource DarkTextBox}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
@@ -379,7 +379,7 @@
                 <!-- Card 2: Game Directory & Mod Status -->
                 <Border Style="{StaticResource CardBorder}">
                     <StackPanel>
-                        <TextBlock Text="OYUN KLASÖRÜ &amp; MOD DURUMU" FontSize="11.5" FontWeight="Bold" Foreground="#00D4FF" Margin="0,0,0,10"/>
+                        <TextBlock Text="GAME FOLDER &amp; MOD STATUS" FontSize="11.5" FontWeight="Bold" Foreground="#00D4FF" Margin="0,0,0,10"/>
 
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -389,14 +389,14 @@
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="GameDirBox" Grid.Column="0" Style="{StaticResource DarkTextBox}" IsReadOnly="True"/>
                             <Button x:Name="BrowseGameDirBtn" Grid.Column="1" Style="{StaticResource SecondaryButton}"
-                                    Content="Gözat..." Margin="8,0,0,0" Click="BrowseGameDirBtn_Click"/>
+                                    Content="Browse..." Margin="8,0,0,0" Click="BrowseGameDirBtn_Click"/>
                             <Button x:Name="OpenGameDirBtn" Grid.Column="2" Style="{StaticResource SecondaryButton}"
-                                    Content="Klasörü Aç" Margin="8,0,0,0" Click="OpenGameDirBtn_Click"/>
+                                    Content="Open Folder" Margin="8,0,0,0" Click="OpenGameDirBtn_Click"/>
                         </Grid>
 
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                             <Border x:Name="GameFoundBadge" Background="#1A243B" BorderBrush="#2A3958" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,0">
-                                <TextBlock x:Name="GameFoundText" Text="Oyun: —" FontSize="12" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="GameFoundText" Text="Game: —" FontSize="12" FontWeight="SemiBold"/>
                             </Border>
                             <Border x:Name="BepInExBadge" Background="#1A243B" BorderBrush="#2A3958" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,0">
                                 <TextBlock x:Name="BepInExText" Text="BepInEx 6: —" FontSize="12" FontWeight="SemiBold"/>
@@ -404,11 +404,11 @@
                             <Border x:Name="ModBadge" Background="#1A243B" BorderBrush="#2A3958" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,0">
                                 <TextBlock x:Name="ModText" Text="ArmajetRevival.dll: —" FontSize="12" FontWeight="SemiBold"/>
                             </Border>
-                            <Button x:Name="InstallSteamBtn" Style="{StaticResource SecondaryButton}" Content="Steam'de Yükle"
+                            <Button x:Name="InstallSteamBtn" Style="{StaticResource SecondaryButton}" Content="Install on Steam"
                                     Visibility="Collapsed" Click="InstallSteamBtn_Click"/>
                         </StackPanel>
 
-                        <CheckBox x:Name="LaunchViaSteamCheck" Content="Oyunu Steam üzerinden başlat (steam://rungameid/895670)"
+                        <CheckBox x:Name="LaunchViaSteamCheck" Content="Launch via Steam (steam://rungameid/895670)"
                                   Foreground="#CBD5E1" FontSize="12.5" Margin="0,12,0,0"/>
 
                         <Grid Margin="0,12,0,0">
@@ -416,13 +416,13 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Kontrol Kilidi:" VerticalAlignment="Center"
+                            <TextBlock Grid.Column="0" Text="Input Lock:" VerticalAlignment="Center"
                                        Foreground="#CBD5E1" FontSize="12.5" Margin="0,0,10,0"/>
                             <ComboBox x:Name="InputModeCombo" Grid.Column="1" Style="{StaticResource DarkComboBox}"
                                       SelectionChanged="InputModeCombo_SelectionChanged">
-                                <ComboBoxItem Tag="AUTO" Content="Otomatik (Titreme Önleyici)"/>
-                                <ComboBoxItem Tag="KEYBOARD" Content="Klavye + Fare Kilitle (Gamepad yoksay)"/>
-                                <ComboBoxItem Tag="GAMEPAD" Content="Gamepad / Kol Kilitle (Fareyi yoksay)"/>
+                                <ComboBoxItem Tag="AUTO" Content="Auto (Anti-Flicker)"/>
+                                <ComboBoxItem Tag="KEYBOARD" Content="Lock Keyboard + Mouse (Ignore Gamepad)"/>
+                                <ComboBoxItem Tag="GAMEPAD" Content="Lock Gamepad / Controller (Ignore Mouse)"/>
                             </ComboBox>
                         </Grid>
                     </StackPanel>
@@ -437,7 +437,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="ProgressLabel" Text="Hazır." FontSize="12" Foreground="#CBD5E1"/>
+                <TextBlock x:Name="ProgressLabel" Text="Ready." FontSize="12" Foreground="#CBD5E1"/>
                 <TextBlock x:Name="ProgressPercentText" Grid.Column="1" Text="" FontSize="12" Foreground="#00D4FF"/>
             </Grid>
 
@@ -453,12 +453,12 @@
                 </Grid.ColumnDefinitions>
 
                 <Button x:Name="UpdateOnlyBtn" Grid.Column="0" Style="{StaticResource SecondaryButton}"
-                        Content="Sadece Güncelle" Margin="0,0,8,0" Click="UpdateOnlyBtn_Click"/>
+                        Content="Update Only" Margin="0,0,8,0" Click="UpdateOnlyBtn_Click"/>
                 <Button x:Name="UninstallBtn" Grid.Column="1" Style="{StaticResource DangerButton}"
-                        Content="Modu Kaldır" Click="UninstallBtn_Click"/>
+                        Content="Uninstall Mod" Click="UninstallBtn_Click"/>
 
                 <Button x:Name="PlayBtn" Grid.Column="3" Style="{StaticResource PrimaryCtaButton}"
-                        Content="KUR VE OYNA" MinWidth="210" Click="PlayBtn_Click"/>
+                        Content="INSTALL &amp; PLAY" MinWidth="210" Click="PlayBtn_Click"/>
             </Grid>
         </StackPanel>
     </Grid>

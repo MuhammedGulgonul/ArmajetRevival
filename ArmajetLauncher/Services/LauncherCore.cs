@@ -483,7 +483,7 @@ public static class LauncherCore
         CancellationToken ct = default)
     {
         if (!IsValidArmajetDir(settings.GameDir))
-            throw new DirectoryNotFoundException("Geçerli bir Armajet oyun klasörü seçilmedi (Armajet.exe bulunamadı).");
+            throw new DirectoryNotFoundException("No valid Armajet game folder selected (Armajet.exe not found).");
 
         var gameDir = Path.GetFullPath(settings.GameDir);
         var state = InspectInstallState(gameDir);
@@ -500,12 +500,12 @@ public static class LauncherCore
 
         if ((needsBepInEx || needsMod) && Process.GetProcessesByName("Armajet").Length > 0)
         {
-            throw new InvalidOperationException("Armajet şu anda açık. Kurulum veya güncelleme yapmak için önce oyunu kapatın.");
+            throw new InvalidOperationException("Armajet is currently running. Please close the game before installing or updating.");
         }
 
         if (needsBepInEx)
         {
-            progress.Report((10, "BepInEx 6 (IL2CPP) paketi hazırlanıyor..."));
+            progress.Report((10, "Preparing BepInEx 6 (IL2CPP) package..."));
             await InstallBepInExAsync(gameDir, targetApiUrl, defaults.GitHubRepo, progress, ct);
         }
 
@@ -521,14 +521,14 @@ public static class LauncherCore
 
         if (stillNeedsMod)
         {
-            progress.Report((70, "ArmajetRevival.dll indiriliyor / güncelleniyor..."));
+            progress.Report((70, "Downloading / updating ArmajetRevival.dll..."));
             await InstallOrUpdateModDllAsync(modDestPath, targetApiUrl, defaults.GitHubRepo, serverStatus?.ModSha256, ct);
         }
 
-        progress.Report((92, "armajet_server.ini yapılandırılıyor..."));
+        progress.Report((92, "Configuring armajet_server.ini..."));
         WriteArmajetServerIni(gameDir, settings, targetApiUrl);
         SaveSettings(settings);
-        progress.Report((100, "Hazır!"));
+        progress.Report((100, "Ready!"));
     }
 
     private static async Task InstallBepInExAsync(
@@ -542,7 +542,7 @@ public static class LauncherCore
         var localZip = FindLocalArtifact("bepinex-pack.zip");
         if (localZip != null)
         {
-            progress.Report((30, "Yerel BepInEx paketi çıkarılıyor..."));
+            progress.Report((30, "Extracting local BepInEx package..."));
             ExtractZipSafely(localZip, gameDir, progress, ct);
             return;
         }
@@ -551,7 +551,7 @@ public static class LauncherCore
         var localBundleDir = FindLocalBundleFolder();
         if (localBundleDir != null)
         {
-            progress.Report((30, "Yerel kurulum klasöründen BepInEx kopyalanıyor..."));
+            progress.Report((30, "Copying BepInEx from local bundle folder..."));
             CopyBundleDirectory(localBundleDir, gameDir);
             return;
         }
@@ -564,7 +564,7 @@ public static class LauncherCore
             bool downloaded = await TryDownloadFileWithProgressAsync(
                 serverPackUrl,
                 tempZip,
-                (pct, msg) => progress.Report((15 + pct * 0.40, $"Sunucudan indiriliyor: {msg}")),
+                (pct, msg) => progress.Report((15 + pct * 0.40, $"Downloading from server: {msg}")),
                 ct);
 
             if (!downloaded && !string.IsNullOrWhiteSpace(gitHubRepo))
@@ -573,14 +573,14 @@ public static class LauncherCore
                 downloaded = await TryDownloadFileWithProgressAsync(
                     ghUrl,
                     tempZip,
-                    (pct, msg) => progress.Report((15 + pct * 0.40, $"GitHub'dan indiriliyor: {msg}")),
+                    (pct, msg) => progress.Report((15 + pct * 0.40, $"Downloading from GitHub: {msg}")),
                     ct);
             }
 
             if (!downloaded)
-                throw new InvalidOperationException("BepInEx paketi sunucudan veya yerel klasörden alınamadı. Sunucunun açık olduğundan ve 'bepinex-pack.zip' dosyasını sunduğundan emin olun.");
+                throw new InvalidOperationException("Could not obtain BepInEx package from the server or local folder. Make sure the server is running and serving 'bepinex-pack.zip'.");
 
-            progress.Report((58, "BepInEx dosyaları oyun klasörüne açılıyor..."));
+            progress.Report((58, "Extracting BepInEx files to game folder..."));
             ExtractZipSafely(tempZip, gameDir, progress, ct);
         }
         finally
@@ -607,7 +607,7 @@ public static class LauncherCore
                 {
                     var actual = ComputeFileSha256(tempDll);
                     if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("İndirilen ArmajetRevival.dll bütünlük kontrolünden (SHA-256) geçemedi.");
+                        throw new InvalidOperationException("Downloaded ArmajetRevival.dll failed integrity check (SHA-256 mismatch).");
                 }
                 File.Move(tempDll, modDestPath, overwrite: true);
                 return;
@@ -632,7 +632,7 @@ public static class LauncherCore
                 }
             }
 
-            throw new FileNotFoundException("ArmajetRevival.dll sunucudan veya yerel kaynaktan bulunamadı.");
+            throw new FileNotFoundException("ArmajetRevival.dll could not be found on the server or locally.");
         }
         finally
         {
@@ -712,7 +712,7 @@ public static class LauncherCore
 
             var destPath = Path.GetFullPath(Path.Combine(fullGameDir, rel));
             if (!destPath.StartsWith(fullGameDir, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Güvensiz arşiv yolu engellendi: {entry.FullName}");
+                throw new InvalidDataException($"Blocked unsafe archive path: {entry.FullName}");
 
             if (entry.FullName.EndsWith('/') || string.IsNullOrEmpty(entry.Name))
             {
@@ -724,7 +724,7 @@ public static class LauncherCore
             entry.ExtractToFile(destPath, overwrite: true);
 
             if (done % 25 == 0 || done == total)
-                progress.Report((58 + (double)done / total * 12, $"Dosyalar açılıyor ({done}/{total})..."));
+                progress.Report((58 + (double)done / total * 12, $"Extracting files ({done}/{total})..."));
         }
     }
 
@@ -825,7 +825,7 @@ public static class LauncherCore
     public static void LaunchGame(LauncherSettings settings)
     {
         if (!IsValidArmajetDir(settings.GameDir))
-            throw new DirectoryNotFoundException("Armajet oyun klasörü geçersiz.");
+            throw new DirectoryNotFoundException("Invalid Armajet game folder.");
 
         if (settings.LaunchViaSteam)
         {
@@ -850,7 +850,7 @@ public static class LauncherCore
             return;
 
         if (Process.GetProcessesByName("Armajet").Length > 0)
-            throw new InvalidOperationException("Armajet şu anda açık. Modu kaldırmak için önce oyunu kapatın.");
+            throw new InvalidOperationException("Armajet is currently running. Please close the game before uninstalling the mod.");
 
         foreach (var relFile in new[] { "winhttp.dll", "doorstop_config.ini", ".doorstop_version", "armajet_server.ini" })
         {
