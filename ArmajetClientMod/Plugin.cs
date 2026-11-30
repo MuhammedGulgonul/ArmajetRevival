@@ -74,6 +74,7 @@ public sealed class Plugin : BasePlugin
     private static object? _lastHostedHeartbeatPayload;
     private static readonly object _hostStateLock = new();
     private static Timer? _heartbeatTimer;
+    private static int _heartbeatInFlight;
     private static long _lastMatchLaunchTickMs;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
 
@@ -180,11 +181,16 @@ public sealed class Plugin : BasePlugin
     {
         if (string.IsNullOrEmpty(ActiveHostedRoomCode))
             return;
+        if (Interlocked.CompareExchange(ref _heartbeatInFlight, 1, 0) != 0)
+            return;
         object? payloadObj;
         lock (_hostStateLock)
         {
             if (string.IsNullOrEmpty(ActiveHostedRoomCode))
+            {
+                Interlocked.Exchange(ref _heartbeatInFlight, 0);
                 return;
+            }
             payloadObj = _lastHostedHeartbeatPayload ?? new { shortCode = ActiveHostedRoomCode };
         }
         try
@@ -192,10 +198,21 @@ public sealed class Plugin : BasePlugin
             var json = JsonSerializer.Serialize(payloadObj);
             var url = $"{ConfigData.ApiUrl.TrimEnd('/')}/revival/host/heartbeat";
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            Http.PostAsync(url, content, cts.Token).GetAwaiter().GetResult();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            using var resp = Http.PostAsync(url, content, cts.Token).GetAwaiter().GetResult();
+            if (resp.IsSuccessStatusCode)
+            {
+                var body = resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult();
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("serverTime", out var stEl) && stEl.TryGetInt64(out long serverTs) && serverTs > 1_000_000_000L)
+                    ServerClockOffsetSeconds = serverTs - DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            }
         }
         catch { }
+        finally
+        {
+            Interlocked.Exchange(ref _heartbeatInFlight, 0);
+        }
     }
 
     internal static ServerUserData FetchOrBuildServerUserData(int uid, string? fallbackPartyId = null)
@@ -205,11 +222,11 @@ public sealed class Plugin : BasePlugin
             IsAdmin = 1,
             UserID = uid,
             Alias = $"Pilot{uid}",
-            LevelID = 1,
+            LevelID = 100,
             XP = 0,
             LeagueID = 1,
             Valor = 1000,
-            BadgeID = 216,
+            BadgeID = 1,
             IsPassHolder = true,
             AvatarID = 1,
             AvatarTypeUpgradeLevelID = 1,
@@ -228,12 +245,13 @@ public sealed class Plugin : BasePlugin
             Loadout = new Il2CppSystem.Collections.Generic.List<UserLoadoutData>()
         };
 
+        bool fetchedFromServer = false;
         try
         {
             var url = $"{ConfigData.ApiUrl.TrimEnd('/')}/v61/api/server/user/data";
             var reqBody = JsonSerializer.Serialize(new { data = new[] { new { user_id = uid } } });
             using var content = new StringContent(reqBody, Encoding.UTF8, "application/json");
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
             using var resp = Http.PostAsync(url, content, cts.Token).GetAwaiter().GetResult();
             if (resp.IsSuccessStatusCode)
             {
@@ -248,6 +266,7 @@ public sealed class Plugin : BasePlugin
 
                 if (item.ValueKind == JsonValueKind.Object)
                 {
+                    fetchedFromServer = true;
                     if (item.TryGetProperty("is_admin", out var p) && p.ValueKind == JsonValueKind.Number) data.IsAdmin = p.GetInt32();
                     if (item.TryGetProperty("user_id", out p) && p.ValueKind == JsonValueKind.Number) data.UserID = p.GetInt32();
                     if (item.TryGetProperty("alias", out p) && p.ValueKind == JsonValueKind.String) data.Alias = p.GetString() ?? data.Alias;
@@ -300,6 +319,47 @@ public sealed class Plugin : BasePlugin
         catch (Exception ex)
         {
             Logger.LogWarning($"ServerUserData fetch failed for uid={uid} ({ex.Message}), using fallback profile");
+        }
+
+        if (!fetchedFromServer)
+        {
+            try
+            {
+                var cache = LastNeonService?.PlayerCache;
+                var profile = cache?.UserData?.Profile;
+                if (profile != null && (profile.UserID == uid || cache?.UserID == uid))
+                {
+                    if (!string.IsNullOrWhiteSpace(profile.Alias)) data.Alias = profile.Alias;
+                    if (profile.LevelID > 0) data.LevelID = profile.LevelID;
+                    data.XP = profile.XP;
+                    if (profile.BadgeID > 0) data.BadgeID = profile.BadgeID;
+                    if (profile.AvatarID > 0) data.AvatarID = profile.AvatarID;
+                    if (profile.JetID > 0) data.JetID = profile.JetID;
+                    if (profile.Perk1ID > 0) data.Perk1ID = profile.Perk1ID;
+                    if (profile.Perk2ID > 0) data.Perk2ID = profile.Perk2ID;
+                    if (profile.Perk3ID > 0) data.Perk3ID = profile.Perk3ID;
+
+                    var localLoadouts = cache?.UserData?.Loadouts;
+                    if (localLoadouts != null)
+                    {
+                        for (int i = 0; i < localLoadouts.Length; i++)
+                        {
+                            var lo = localLoadouts[i];
+                            if (lo == null) continue;
+                            data.Loadout.Add(new UserLoadoutData
+                            {
+                                ID = lo.ID > 0 ? lo.ID : i + 1,
+                                PrimaryID = lo.PrimaryID > 0 ? lo.PrimaryID : 1,
+                                SecondaryID = lo.SecondaryID > 0 ? lo.SecondaryID : 21,
+                                PrimaryUpgradeLevelID = 1,
+                                SecondaryUpgradeLevelID = 1
+                            });
+                        }
+                    }
+                    Logger.LogInfo($"Populated ServerUserData fallback from local PlayerCache for uid={uid} (avatar={data.AvatarID}, loadouts={data.Loadout.Count})");
+                }
+            }
+            catch { }
         }
 
         EnsureFourLoadoutSlots(data.Loadout);
@@ -399,7 +459,7 @@ public sealed class Plugin : BasePlugin
                 dmEl.ValueKind == JsonValueKind.String &&
                 DateTimeOffset.TryParse(dmEl.GetString(), out var modifiedAt))
             {
-                if ((DateTimeOffset.UtcNow - modifiedAt).TotalSeconds > 25)
+                if ((DateTimeOffset.UtcNow - modifiedAt).TotalSeconds > 55)
                     return false;
             }
             return true;
@@ -414,7 +474,7 @@ public sealed class Plugin : BasePlugin
     {
         try
         {
-            var url = $"{ConfigData.ApiUrl.TrimEnd('/')}/portal/servers?maxAgeSeconds=20";
+            var url = $"{ConfigData.ApiUrl.TrimEnd('/')}/portal/servers?maxAgeSeconds=45";
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
             using var resp = Http.GetAsync(url, cts.Token).GetAwaiter().GetResult();
             if (!resp.IsSuccessStatusCode)
@@ -479,22 +539,33 @@ public sealed class Plugin : BasePlugin
 
     internal static void UnregisterRoomAsync(string? overrideCode = null)
     {
-        var code = string.IsNullOrWhiteSpace(overrideCode) ? ActiveHostedRoomCode : overrideCode;
-        if (string.IsNullOrWhiteSpace(code) || string.Equals(code, "AUTO", StringComparison.OrdinalIgnoreCase))
-            return;
-
+        string? code;
         lock (_hostStateLock)
         {
-            if (string.IsNullOrWhiteSpace(overrideCode) ||
-                string.Equals(ActiveHostedRoomCode, code, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(overrideCode))
             {
-                ActiveHostedRoomCode = null;
-                _lastHostedHeartbeatPayload = null;
+                if (string.IsNullOrEmpty(ActiveHostedRoomCode) ||
+                    !string.Equals(ActiveHostedRoomCode, overrideCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+                code = ActiveHostedRoomCode;
             }
+            else
+            {
+                code = ActiveHostedRoomCode;
+            }
+
+            if (string.IsNullOrWhiteSpace(code) || string.Equals(code, "AUTO", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            ActiveHostedRoomCode = null;
+            _lastHostedHeartbeatPayload = null;
         }
         try
         {
-            var payload = JsonSerializer.Serialize(new { shortCode = code });
+            int hostUid = LastNeonService?.PlayerCache?.UserID ?? 0;
+            var payload = JsonSerializer.Serialize(new { shortCode = code, hostUid });
             var url = $"{ConfigData.ApiUrl.TrimEnd('/')}/revival/host/unregister";
             using var content = new StringContent(payload, Encoding.UTF8, "application/json");
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
@@ -1067,27 +1138,78 @@ internal sealed class RevivalConfig
         return cfg;
     }
 
+    private static bool IsVirtualHypervisorAdapter(string name, string description)
+    {
+        foreach (var token in new[] { "vEthernet", "WSL", "Hyper-V", "VirtualBox", "VMware", "Docker", "Loopback", "Bluetooth", "Npcap", "Virtual Adapter" })
+        {
+            if (name.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+                description.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsTailscaleIp(IPAddress addr)
+    {
+        var b = addr.GetAddressBytes();
+        return b.Length == 4 && b[0] == 100 && (b[1] & 0xC0) == 64;
+    }
+
     private static string DetectBestLanIp()
     {
-        string? fallback = null;
+        string? vpnBest = null;
+        string? physWithGateway = null;
+        string? nonVirtualOther = null;
+        string? lastFallback = null;
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                var props = ni.GetIPProperties();
+                bool hasGateway = props.GatewayAddresses.Count > 0;
+                bool isVirtualHypervisor = IsVirtualHypervisorAdapter(ni.Name, ni.Description);
+                bool isPhysical = ni.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211;
+
+                foreach (var ua in props.UnicastAddresses)
                 {
                     if (ua.Address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ua.Address)) continue;
                     var ip = ua.Address.ToString();
                     if (ip.StartsWith("169.254.", StringComparison.Ordinal)) continue;
-                    if (ip.StartsWith("26.", StringComparison.Ordinal) || ni.Name.Contains("Radmin", StringComparison.OrdinalIgnoreCase))
+
+                    if (ip.StartsWith("26.", StringComparison.Ordinal) ||
+                        ni.Name.Contains("Radmin", StringComparison.OrdinalIgnoreCase) ||
+                        ni.Description.Contains("Radmin", StringComparison.OrdinalIgnoreCase))
                         return ip;
-                    fallback ??= ip;
+
+                    if (vpnBest == null && (
+                        ni.Name.Contains("ZeroTier", StringComparison.OrdinalIgnoreCase) ||
+                        ni.Description.Contains("ZeroTier", StringComparison.OrdinalIgnoreCase) ||
+                        ni.Name.Contains("Tailscale", StringComparison.OrdinalIgnoreCase) ||
+                        IsTailscaleIp(ua.Address) ||
+                        ip.StartsWith("25.", StringComparison.Ordinal) ||
+                        ni.Name.Contains("Hamachi", StringComparison.OrdinalIgnoreCase) ||
+                        ni.Name.Contains("WireGuard", StringComparison.OrdinalIgnoreCase) ||
+                        ni.Name.Contains("OpenVPN", StringComparison.OrdinalIgnoreCase) ||
+                        ni.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        vpnBest = ip;
+                    }
+                    else if (!isVirtualHypervisor)
+                    {
+                        if (isPhysical && hasGateway && physWithGateway == null)
+                            physWithGateway = ip;
+                        else
+                            nonVirtualOther ??= ip;
+                    }
+                    lastFallback ??= ip;
                 }
             }
         }
         catch { }
-        return fallback ?? "127.0.0.1";
+        return vpnBest ?? physWithGateway ?? nonVirtualOther ?? lastFallback ?? "127.0.0.1";
     }
 }
 
@@ -1169,38 +1291,25 @@ internal static class Patches
         }
 
         int port = Plugin.ConfigData.UdpPort;
-        __instance.LogLevel = NetcodeLogLevel.Debug;
         __instance.listenEndpoint = new Il2CppSystem.Net.IPEndPoint(Il2CppSystem.Net.IPAddress.Any, port);
         __instance.portMin = port;
         __instance.portMax = port + 20;
-        Plugin.Logger.LogInfo($"NetcodeIO.NET.Server.Start -> binding 0.0.0.0:{port}..{port + 20} (maxSlots={__instance.maxSlots}, public={Plugin.ConfigData.HostPublicIp}:{port}, LogLevel={__instance.LogLevel})");
+        Plugin.Logger.LogInfo($"NetcodeIO.NET.Server.Start -> binding 0.0.0.0:{port}..{port + 20} (maxSlots={__instance.maxSlots}, public={Plugin.ConfigData.HostPublicIp}:{port})");
     }
 
     [HarmonyPatch(typeof(NetcodeIO.NET.Server), "Log", typeof(string), typeof(NetcodeLogLevel))]
     [HarmonyPrefix]
-    private static void NetcodeServerLogPrefix(NetcodeIO.NET.Server __instance, string log, NetcodeLogLevel logLevel)
+    private static void NetcodeServerLogPrefix(string log, NetcodeLogLevel logLevel)
     {
-        try
-        {
-            if (__instance != null && __instance.LogLevel < NetcodeLogLevel.Debug)
-                __instance.LogLevel = NetcodeLogLevel.Debug;
-        }
-        catch { }
-        if (!string.IsNullOrEmpty(log))
+        if (logLevel <= NetcodeLogLevel.Info && !string.IsNullOrEmpty(log))
             Plugin.Logger.LogInfo($"[NetcodeServer:{logLevel}] {log}");
     }
 
     [HarmonyPatch(typeof(NetcodeIO.NET.Server), "Log", typeof(string), typeof(NetcodeLogLevel), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object>))]
     [HarmonyPrefix]
-    private static void NetcodeServerLogArgsRefPrefix(NetcodeIO.NET.Server __instance, string log, NetcodeLogLevel logLevel, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> args)
+    private static void NetcodeServerLogArgsRefPrefix(string log, NetcodeLogLevel logLevel, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> args)
     {
-        try
-        {
-            if (__instance != null && __instance.LogLevel < NetcodeLogLevel.Debug)
-                __instance.LogLevel = NetcodeLogLevel.Debug;
-        }
-        catch { }
-        if (string.IsNullOrEmpty(log)) return;
+        if (logLevel > NetcodeLogLevel.Info || string.IsNullOrEmpty(log)) return;
         string msg = log;
         try
         {
@@ -1301,21 +1410,7 @@ internal static class Patches
         {
             if (__instance != null && __instance.IsOpen)
             {
-                Plugin.Logger.LogWarning($"[UDP] CreateSocket RECREATING open socket! boundPort={__instance.BoundPort}, lastBound={__instance.lastBoundEndpoint}\n{Environment.StackTrace}");
-            }
-        }
-        catch { }
-    }
-
-    [HarmonyPatch(typeof(NetcodeIO.NET.Utils.IO.UDPSocketContext), "SendTo", typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>), typeof(int), typeof(Il2CppSystem.Net.EndPoint))]
-    [HarmonyPrefix]
-    private static void UdpSocketSendToPrefix(NetcodeIO.NET.Utils.IO.UDPSocketContext __instance, int length, Il2CppSystem.Net.EndPoint remoteEP)
-    {
-        try
-        {
-            if (length > 1300)
-            {
-                Plugin.Logger.LogWarning($"[UDP] Large SendTo len={length} to {remoteEP} (boundPort={__instance?.BoundPort})");
+                Plugin.Logger.LogWarning($"[UDP] CreateSocket RECREATING open socket! boundPort={__instance.BoundPort}, lastBound={__instance.lastBoundEndpoint}");
             }
         }
         catch { }
@@ -1478,8 +1573,7 @@ internal static class Patches
         {
             Plugin.PendingAutoQuickPlayRoomCode = null;
             Plugin.MarkExternalRoomFailed(pendingCode);
-            Plugin.Logger.LogWarning($"QuickPlay auto-join to {pendingCode} failed ({message}); unregistering stale room so next Play starts local bots.");
-            Plugin.UnregisterRoomAsync(pendingCode);
+            Plugin.Logger.LogWarning($"QuickPlay auto-join to {pendingCode} failed ({message}); cooling down locally so next Play starts local bots without removing host room.");
         }
         else if (!string.IsNullOrEmpty(lastCode))
         {
@@ -2299,12 +2393,111 @@ internal static class Patches
         EnsureSurvivalStage(__instance?.GameInstance, 7);
     }
 
+    private static bool IsCompetitiveVersusOrCustomMode(ArmajetGameCore? core)
+    {
+        var gm = core?.GameMode;
+        if (gm == null || gm.IsPvE)
+            return false;
+        return gm.TryCast<GameModePractice>() == null;
+    }
+
     [HarmonyPatch(typeof(ArmajetRoom), "InitLoadouts", typeof(PlayerEntity), typeof(ServerUserData))]
     [HarmonyPrefix]
     private static void ArmajetRoomInitLoadoutsPrefix(ArmajetRoom __instance, ServerUserData userData)
     {
         EnsureSurvivalStage(__instance?.GameInstance);
         Plugin.EnsureFourLoadoutSlots(userData?.Loadout);
+    }
+
+    [HarmonyPatch(typeof(ArmajetRoom), "InitLoadouts", typeof(PlayerEntity), typeof(ServerUserData))]
+    [HarmonyPostfix]
+    private static void ArmajetRoomInitLoadoutsPostfix(ArmajetRoom __instance, PlayerEntity player)
+    {
+        try
+        {
+            var bot = player?.TryCast<BotPlayerEntity>();
+            if (bot == null || !IsCompetitiveVersusOrCustomMode(__instance?.GameInstance))
+                return;
+
+            // FillBots runs at InitGame before the human client joins, so vanilla sets Valor=0 -> BotDifficulty.Tutorial.
+            // Keep Versus/Custom bots at player-equivalent Valor so Hard/Medium combat config (24m range, 1.0s aim, secondaries, dodging) stays active.
+            if (bot.Valor < 600)
+            {
+                bot.Valor = 1500;
+                bot.LevelID = Math.Max(bot.LevelID, 50);
+                bot.UpdateDifficultyBasedOnValor();
+            }
+            if (bot.Behavior == BotBehavior.Still)
+                bot.Behavior = BotBehavior.Active;
+        }
+        catch (Exception ex)
+        {
+            Plugin.Logger.LogWarning($"ArmajetRoomInitLoadoutsPostfix: {ex.Message}");
+        }
+    }
+
+    [HarmonyPatch(typeof(BotPlayerEntity), nameof(BotPlayerEntity.UpdateDifficultyBasedOnValor))]
+    [HarmonyPrefix]
+    private static void BotUpdateDifficultyValorPrefix(BotPlayerEntity __instance)
+    {
+        try
+        {
+            if (__instance == null || !IsCompetitiveVersusOrCustomMode(__instance.GameInstance))
+                return;
+            if (__instance.Valor < 600)
+                __instance.Valor = 1500;
+        }
+        catch { }
+    }
+
+    [HarmonyPatch(typeof(ArmajetRoom), "FilterWeapons", typeof(Il2CppSystem.Collections.Generic.List<Weapon>), typeof(Il2CppSystem.Collections.Generic.List<Weapon>), typeof(bool), typeof(int), typeof(int))]
+    [HarmonyPrefix]
+    private static void ArmajetRoomFilterWeaponsPrefix(ref int levelID, ref int valor)
+    {
+        if (levelID < 50)
+            levelID = 50;
+        if (valor < 1500)
+            valor = 1500;
+    }
+
+    [HarmonyPatch(typeof(BotPlayerEntity), nameof(BotPlayerEntity.ChooseTarget), typeof(Il2CppSystem.Collections.Generic.List<TargetAggro>), typeof(float))]
+    [HarmonyPrefix]
+    private static bool BotChooseTargetPrefix(BotPlayerEntity __instance, Il2CppSystem.Collections.Generic.List<TargetAggro> aggro, float minAggroNeeded, ref TargetAggro __result)
+    {
+        try
+        {
+            if (__instance == null || aggro == null)
+                return true;
+
+            var gm = __instance.GameInstance?.GameMode;
+            int maxBots = gm?.TryCast<GameModeSurvival>() != null ? 5 : 4;
+            float bestAggro = minAggroNeeded;
+            var best = new TargetAggro(null, 0f);
+
+            for (int i = 0; i < aggro.Count; i++)
+            {
+                var candidate = aggro[i];
+                if (candidate == null || candidate.Aggro <= bestAggro)
+                    continue;
+
+                var targetable = candidate.Target?.TryCast<ITargetable>();
+                var slots = targetable?.SlotManager;
+                if (slots != null && slots.GetTotalTargetting(__instance.Team) > maxBots && candidate.Aggro <= 1f)
+                    continue;
+
+                best.Target = candidate.Target;
+                bestAggro = candidate.Aggro;
+                best.Aggro = bestAggro;
+            }
+
+            __result = best;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Plugin.Logger.LogWarning($"BotChooseTargetPrefix fallback: {ex.Message}");
+            return true;
+        }
     }
 
     [HarmonyPatch(typeof(ArmoryPilotMenu), "OnAvatarAndSkinEquipped", typeof(EquipPilotItemResponse))]

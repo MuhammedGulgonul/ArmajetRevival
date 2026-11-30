@@ -79,7 +79,7 @@ foreach (var ip in NetworkHelpers.GetLocalIPv4s())
     Console.WriteLine($"  -> http://{ip}:5050");
 }
 Console.WriteLine($"PlayersFile: {playersFile}");
-Console.WriteLine($"StaticData: {staticDataPath ?? "minimal fallback"} ({staticStore.WeaponIds.Count} weapons, {staticStore.StoreBundles.Count} bundles, {staticStore.DailyDealBundleIds.Count} daily deals)");
+Console.WriteLine($"StaticData: {staticDataPath ?? "minimal fallback"} ({staticStore.WeaponIds.Count} weapons, {staticStore.AvatarIds.Count} avatars, {staticStore.JetIds.Count} jets, {staticStore.StoreBundles.Count} bundles, {staticStore.DailyDealBundleIds.Count} daily deals)");
 Console.WriteLine($"StreamingAssets: {streamingAssetsDir ?? "not found"}");
 Console.WriteLine();
 
@@ -152,13 +152,23 @@ app.MapGet("/cdn/{**assetPath}", (string? assetPath) =>
 });
 
 // --- Account & Auth ---
+static string ResolveDeviceId(JsonNode? data, HttpContext ctx)
+{
+    foreach (var key in new[] { "device_id", "platform_id", "steam_id" })
+    {
+        var val = JsonHelpers.GetString(data?[key])?.Trim();
+        if (!string.IsNullOrWhiteSpace(val))
+            return val;
+    }
+    var ip = ctx.Connection.RemoteIpAddress?.MapToIPv4().ToString();
+    return string.IsNullOrWhiteSpace(ip) ? "ip-local" : $"ip-{ip}";
+}
+
 app.MapPost("/api/account/check-platform", async (HttpRequest req) =>
 {
     var body = await ReadJsonAsync(req);
     var d = body?["data"];
-    var deviceId = JsonHelpers.GetString(d?["device_id"])
-                   ?? JsonHelpers.GetString(d?["platform_id"])
-                   ?? "local-default";
+    var deviceId = ResolveDeviceId(d, req.HttpContext);
     var player = players.GetOrCreate(deviceId, staticStore);
 
     return Results.Json(new
@@ -180,7 +190,7 @@ app.MapPost("/api/account/access", async (HttpRequest req) =>
 {
     var body = await ReadJsonAsync(req);
     var d = body?["data"];
-    var deviceId = JsonHelpers.GetString(d?["device_id"]) ?? "local-default";
+    var deviceId = ResolveDeviceId(d, req.HttpContext);
     var clientReqTime = JsonHelpers.GetLong(d?["client_request_time"], DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     var player = players.GetOrCreate(deviceId, staticStore);
     var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -228,8 +238,10 @@ app.MapPost("/api/user/edit/alias", async (HttpRequest req) =>
     var inv = new List<object>();
     if (!string.IsNullOrEmpty(newAlias))
     {
-        player.Alias = newAlias;
-        players.Save();
+        players.Mutate(() =>
+        {
+            player.Alias = newAlias;
+        });
         inv.Add(new { path = "profile.alias", amount = player.Alias });
     }
     return Results.Json(new
@@ -245,16 +257,19 @@ app.MapPost("/api/user/edit/loadout", async (HttpRequest req) =>
     var player = players.ResolveFromAuth(body, staticStore);
     var d = body?["data"];
     int loadoutId = JsonHelpers.GetInt(d?["loadout_id"], JsonHelpers.GetInt(d?["id"], 1));
-    var slot = player.Loadouts.FirstOrDefault(l => l.Id == loadoutId) ?? player.Loadouts[0];
     int primaryId = JsonHelpers.GetInt(d?["primary_id"]);
     int secondaryId = JsonHelpers.GetInt(d?["secondary_id"]);
-    if (primaryId > 0)
-        slot.PrimaryId = primaryId;
-    if (secondaryId > 0)
-        slot.SecondaryId = secondaryId;
-    if (slot.PrimaryId <= 0) slot.PrimaryId = 1;
-    if (slot.SecondaryId <= 0) slot.SecondaryId = 21;
-    players.Save();
+    LoadoutSlot slot = null!;
+    players.Mutate(() =>
+    {
+        slot = player.Loadouts.FirstOrDefault(l => l.Id == loadoutId) ?? player.Loadouts[0];
+        if (primaryId > 0)
+            slot.PrimaryId = primaryId;
+        if (secondaryId > 0)
+            slot.SecondaryId = secondaryId;
+        if (slot.PrimaryId <= 0) slot.PrimaryId = 1;
+        if (slot.SecondaryId <= 0) slot.SecondaryId = 21;
+    });
 
     return Results.Json(new
     {
@@ -273,11 +288,13 @@ app.MapPost("/api/user/edit/avatar", async (HttpRequest req) =>
     var body = await ReadJsonAsync(req);
     var player = players.ResolveFromAuth(body, staticStore);
     int requestedAvatar = JsonHelpers.GetInt(body?["data"]?["avatar_id"], player.AvatarId);
-    if (requestedAvatar > 0)
-        player.AvatarId = requestedAvatar;
-    else if (player.AvatarId <= 0)
-        player.AvatarId = 1;
-    players.Save();
+    players.Mutate(() =>
+    {
+        if (requestedAvatar > 0)
+            player.AvatarId = requestedAvatar;
+        else if (player.AvatarId <= 0)
+            player.AvatarId = 1;
+    });
     return Results.Json(new { success = true, data = new { avatar_id = player.AvatarId } });
 });
 
@@ -286,10 +303,12 @@ app.MapPost("/api/user/edit/perk", async (HttpRequest req) =>
     var body = await ReadJsonAsync(req);
     var player = players.ResolveFromAuth(body, staticStore);
     var d = body?["data"];
-    player.Perk1Id = JsonHelpers.GetInt(d?["perk1_id"], player.Perk1Id);
-    player.Perk2Id = JsonHelpers.GetInt(d?["perk2_id"], player.Perk2Id);
-    player.Perk3Id = JsonHelpers.GetInt(d?["perk3_id"], player.Perk3Id);
-    players.Save();
+    players.Mutate(() =>
+    {
+        player.Perk1Id = JsonHelpers.GetInt(d?["perk1_id"], player.Perk1Id);
+        player.Perk2Id = JsonHelpers.GetInt(d?["perk2_id"], player.Perk2Id);
+        player.Perk3Id = JsonHelpers.GetInt(d?["perk3_id"], player.Perk3Id);
+    });
     return Results.Json(new { success = true, data = new { perk1_id = player.Perk1Id, perk2_id = player.Perk2Id, perk3_id = player.Perk3Id } });
 });
 
@@ -297,8 +316,10 @@ app.MapPost("/api/user/edit/badge", async (HttpRequest req) =>
 {
     var body = await ReadJsonAsync(req);
     var player = players.ResolveFromAuth(body, staticStore);
-    player.BadgeId = JsonHelpers.GetInt(body?["data"]?["badge_id"], player.BadgeId);
-    players.Save();
+    players.Mutate(() =>
+    {
+        player.BadgeId = JsonHelpers.GetInt(body?["data"]?["badge_id"], player.BadgeId);
+    });
     return Results.Json(new { success = true, data = new { badge_id = player.BadgeId } });
 });
 
@@ -335,12 +356,13 @@ app.MapPost("/api/user/equip", async (HttpRequest req) =>
     }
 
     var d = body?["data"];
-    if (d is JsonArray arr)
-        foreach (var item in arr) ApplyEquip(item);
-    else
-        ApplyEquip(d);
-
-    players.Save();
+    players.Mutate(() =>
+    {
+        if (d is JsonArray arr)
+            foreach (var item in arr) ApplyEquip(item);
+        else
+            ApplyEquip(d);
+    });
     return Results.Json(new { success = true, inventory = inv });
 });
 
@@ -359,12 +381,17 @@ async Task<IResult> HandleUpgradeAsync(
     if (targetId <= 0)
         return Results.Json(new { success = false, error = new { message = $"Invalid {idKey}" } });
 
-    int curLevel = getLevel(player, targetId);
-    int nextLevel = Math.Min(curLevel + 1, player.LevelId);
-    int goldCost = Math.Max(0, nextLevel * getCostPerLevel(targetId));
-    player.SpendGold(goldCost);
-    setLevel(player, targetId, nextLevel);
-    players.Save();
+    int nextLevel = 1;
+    int goldAfter = player.Gold;
+    players.Mutate(() =>
+    {
+        int curLevel = getLevel(player, targetId);
+        nextLevel = Math.Min(curLevel + 1, player.LevelId);
+        int goldCost = Math.Max(0, nextLevel * getCostPerLevel(targetId));
+        player.SpendGold(goldCost);
+        setLevel(player, targetId, nextLevel);
+        goldAfter = player.Gold;
+    });
 
     return Results.Json(new
     {
@@ -374,7 +401,7 @@ async Task<IResult> HandleUpgradeAsync(
             inventory = new object[]
             {
                 new { path = $"{inventoryPrefix}({targetId}).upgrade_level_id", amount = nextLevel },
-                new { path = "profile.gold", amount = player.Gold }
+                new { path = "profile.gold", amount = goldAfter }
             }
         }
     });
@@ -432,22 +459,25 @@ app.MapPost("/api/user/purchase/with-game-currency", async (HttpRequest req) =>
     };
 
     var updates = new List<object>();
-    int currencyLeft = player.DeductCurrency(currency, cost, updates);
-    var packItems = StoreRewardGenerator.GenerateRewards(player, staticStore, bundleId, bundle, updates);
-
-    // Mark matching Daily Deal slot as purchased if any
-    var slots = player.GetSlotViews(staticStore);
-    foreach (var slot in slots)
+    int currencyLeft = 0;
+    object[] packItems = Array.Empty<object>();
+    players.Mutate(() =>
     {
-        if (slot.BundleId == bundleId && !slot.IsPurchased)
-        {
-            player.PurchasedStoreSlotIds.Add(slot.Id);
-            updates.Add(new { path = $"store_slots({slot.Id}).is_purchased", amount = true });
-            break;
-        }
-    }
+        currencyLeft = player.DeductCurrency(currency, cost, updates);
+        packItems = StoreRewardGenerator.GenerateRewards(player, staticStore, bundleId, bundle, updates);
 
-    players.Save();
+        // Mark matching Daily Deal slot as purchased if any
+        var slots = player.GetSlotViews(staticStore);
+        foreach (var slot in slots)
+        {
+            if (slot.BundleId == bundleId && !slot.IsPurchased)
+            {
+                player.PurchasedStoreSlotIds.Add(slot.Id);
+                updates.Add(new { path = $"store_slots({slot.Id}).is_purchased", amount = true });
+                break;
+            }
+        }
+    });
 
     return Results.Json(new
     {
@@ -551,8 +581,11 @@ app.MapPost("/api/user/purchase/redeem", async (HttpRequest req) =>
 
     staticStore.StoreBundles.TryGetValue(bundleId, out var bundle);
     var updates = new List<object>();
-    var packItems = StoreRewardGenerator.GenerateRewards(player, staticStore, bundleId, bundle, updates);
-    players.Save();
+    object[] packItems = Array.Empty<object>();
+    players.Mutate(() =>
+    {
+        packItems = StoreRewardGenerator.GenerateRewards(player, staticStore, bundleId, bundle, updates);
+    });
 
     return Results.Json(new
     {
@@ -579,8 +612,7 @@ app.MapPost("/api/ads/redeem", async (HttpRequest req) =>
 {
     var body = await ReadJsonAsync(req);
     var player = players.ResolveFromAuth(body, staticStore);
-    player.Gold += 500;
-    players.Save();
+    players.Mutate(() => { player.Gold += 500; });
     return Results.Json(new
     {
         success = true,
@@ -641,7 +673,43 @@ app.MapPost("/api/server/user/data", async (HttpRequest req) =>
     return Results.Json(new { success = true, data = list });
 });
 
-app.MapPost("/api/server/rooms/submit-scores", () => Results.Json(Array.Empty<object>()));
+app.MapPost("/api/server/rooms/submit-scores", async (HttpRequest req) =>
+{
+    var body = await ReadJsonAsync(req);
+    var scoresArr = (body?["data"]?["scores"] ?? body?["scores"]) as JsonArray;
+    if (scoresArr != null && scoresArr.Count > 0)
+    {
+        players.Mutate(() =>
+        {
+            foreach (var entry in scoresArr)
+            {
+                int uid = JsonHelpers.GetInt(entry?["user_id"], JsonHelpers.GetInt(entry?["UserID"]));
+                if (uid <= 0) continue;
+                var player = players.GetById(uid);
+                if (player == null) continue;
+
+                int score = Math.Max(0, JsonHelpers.GetInt(entry?["score"], JsonHelpers.GetInt(entry?["Score"])));
+                int kills = Math.Max(0, JsonHelpers.GetInt(entry?["kills"], JsonHelpers.GetInt(entry?["Kills"])));
+                int deaths = Math.Max(0, JsonHelpers.GetInt(entry?["deaths"], JsonHelpers.GetInt(entry?["Deaths"])));
+                int assists = Math.Max(0, JsonHelpers.GetInt(entry?["assists"], JsonHelpers.GetInt(entry?["Assists"])));
+                bool isWin = entry?["win"]?.GetValue<bool>() == true || entry?["is_winner"]?.GetValue<bool>() == true;
+                bool isLoss = entry?["loss"]?.GetValue<bool>() == true;
+
+                player.TotalGames++;
+                player.TotalScore += score;
+                player.BestScore = Math.Max(player.BestScore, score);
+                player.TotalKills += kills;
+                player.BestKills = Math.Max(player.BestKills, kills);
+                player.TotalDeaths += deaths;
+                player.TotalAssists += assists;
+                player.Xp += Math.Max(50, score);
+                if (isWin) player.TotalWins++;
+                else if (isLoss) player.TotalLosses++;
+            }
+        });
+    }
+    return Results.Json(Array.Empty<object>());
+});
 
 // --- Custom Game / Portal Server Directory (Radmin VPN Host-and-Play) ---
 app.MapPost("/portal/servers", async (HttpRequest req) =>
@@ -690,29 +758,33 @@ app.MapPost("/revival/host/heartbeat", async (HttpRequest req) =>
 {
     var body = await ReadJsonAsync(req);
     var shortCode = JsonHelpers.GetString(body?["shortCode"]) ?? "ARMA1";
+    long serverTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     if (rooms.TouchHeartbeat(shortCode))
-        return Results.Json(new { ok = true });
+        return Results.Json(new { ok = true, serverTime });
 
     var networkAddress = JsonHelpers.GetString(body?["networkAddress"]);
     if (!string.IsNullOrWhiteSpace(networkAddress))
     {
         int hostUid = JsonHelpers.GetInt(body?["hostUid"], 1001);
-        var room = rooms.RegisterDirect(networkAddress, shortCode, hostUid, body?["criteria"] as JsonArray, JsonHelpers.GetInt(body?["teamSize"], 4), JsonHelpers.GetInt(body?["numTeams"], 2));
-        return Results.Json(new { ok = true, reregistered = true, shortCode = room.ShortCode });
+        var room = rooms.RegisterDirect(networkAddress, shortCode, hostUid, body?["criteria"] as JsonArray, JsonHelpers.GetInt(body?["teamSize"], 4), JsonHelpers.GetInt(body?["numTeams"], 2), preserveUid: true);
+        return Results.Json(new { ok = true, reregistered = true, shortCode = room.ShortCode, serverTime });
     }
-    return Results.NotFound(new { ok = false });
+    return Results.NotFound(new { ok = false, serverTime });
 });
 
 app.MapPost("/revival/host/unregister", async (HttpRequest req) =>
 {
     var body = await ReadJsonAsync(req);
     var shortCode = JsonHelpers.GetString(body?["shortCode"]);
+    int hostUid = JsonHelpers.GetInt(body?["hostUid"]);
+    bool removed = false;
     if (!string.IsNullOrWhiteSpace(shortCode))
     {
-        rooms.Remove(shortCode);
-        await partyHub.ClearServerIdAsync(shortCode);
+        removed = rooms.Remove(shortCode, hostUid);
+        if (removed)
+            await partyHub.ClearServerIdAsync(shortCode);
     }
-    return Results.Json(new { ok = true });
+    return Results.Json(new { ok = true, removed });
 });
 
 // --- Matchmaker Tickets ---
@@ -930,8 +1002,8 @@ sealed record UpgradeConfigMeta(int PrimaryWeaponCostGoldLevel = 300, int Second
 
 sealed class StaticGameData
 {
-    public string Hash { get; init; } = "revival-v6";
-    public string WrappedResponseTemplate { get; init; } = "{\"success\":true,\"data\":{\"hash\":\"revival-v6\",\"cached\":false,\"cdn_url\":\"__ARMAJET_CDN_URL__\"}}";
+    public string Hash { get; init; } = "revival-v8";
+    public string WrappedResponseTemplate { get; init; } = "{\"success\":true,\"data\":{\"hash\":\"revival-v8\",\"cached\":false,\"cdn_url\":\"__ARMAJET_CDN_URL__\"}}";
     public List<int> AvatarIds { get; init; } = new() { 1 };
     public List<int> AvatarTypeIds { get; init; } = new() { 1 };
     public List<int> BadgeIds { get; init; } = new() { 1 };
@@ -958,6 +1030,258 @@ sealed class StaticGameData
     public int GetWeaponTypeId(int weaponId) =>
         WeaponTypeByWeaponId.TryGetValue(weaponId, out int wtId) && wtId > 0 ? wtId : weaponId;
 
+    private static readonly HashSet<string> CommonWeaponSkins = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Woodland", "Urban", "Steppe", "Prairie", "Arctic",
+        "Rust", "Autumn", "Undergrowth", "Static", "ForresT",
+        "Shade", "Dune", "Grassland", "Cavern", "Thorn"
+    };
+
+    private static readonly HashSet<string> RareWeaponSkins = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Ocean", "Ember", "Peppermint", "Fire", "Neon", "Bubblegum"
+    };
+
+    private static readonly HashSet<string> LegendaryWeaponSkins = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Boomslang", "Cerberus", "Chimera", "Cholla", "Chroma", "Exothermic",
+        "FancyBear", "Hellbender", "Intimidator", "JudgementDay", "KillerBee",
+        "Kraken", "LongWeekend", "Methuselah", "Mjolnir", "MoneyShot",
+        "OleReliable", "Patient0", "Primal", "Pyromaniac", "Relic",
+        "RoosterSauce", "Saxon", "Summon", "Supreme", "SweetCrush",
+        "SweetNectar", "Tesseract", "That'sAmore", "Tiki", "Virtual",
+        "Wipeout", "Y2K", "Gold", "Plunder", "Frost", "Copperized",
+        "Hearts", "Pineapple", "Blackheart", "Gingerbread", "CurseClaw",
+        "TheLongclover", "TheFirecracker", "FortuneFrag", "Calavera",
+        "Medal", "Bunch", "Omlet"
+    };
+
+    private static readonly HashSet<string> CommonAvatarColors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Cyan", "Blue", "Green", "Mint", "Orange", "Pink", "Purple", "Red", "Yellow"
+    };
+
+    private static readonly HashSet<string> RareAvatarCamos = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Woodland", "Marine", "Hive", "Dune", "Sea", "Snow"
+    };
+
+    private static readonly HashSet<string> EpicAvatarSeries = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Underworld", "TriHard", "Blacklight", "Streak", "Neuro", "Equalizer"
+    };
+
+    private static readonly (int Id, string Name, int RarityId)[] AllJetTrails =
+    {
+        (1, "jets/Default", 0),
+        (2, "jets/BlueBubble", 2),
+        (3, "jets/Cards", 4),
+        (4, "jets/Confetti", 4),
+        (5, "jets/Lightning", 3),
+        (6, "jets/Floral", 4),
+        (7, "jets/GreenGoo", 2),
+        (8, "jets/Moola", 4),
+        (9, "jets/MovieFilm", 4),
+        (10, "jets/Music", 4),
+        (11, "jets/Plasma", 3),
+        (12, "jets/Rainbow", 4),
+        (13, "jets/Snowflake", 4),
+        (14, "jets/YellowFairy", 2),
+        (15, "jets/StinkBubble", 2),
+        (16, "jets/BlueJet", 1),
+        (17, "jets/GreenJet", 1),
+        (18, "jets/OrangeJet", 1),
+        (19, "jets/PinkJet", 1),
+        (20, "jets/PurpleJet", 1),
+        (21, "jets/RedJet", 1),
+        (22, "jets/YellowJet", 1),
+        (23, "jets/GreenPlasma", 3),
+        (24, "jets/OrangePlasma", 3),
+        (25, "jets/PinkPlasma", 3),
+        (26, "jets/PurplePlasma", 3),
+        (27, "jets/RedPlasma", 3),
+        (28, "jets/YellowPlasma", 3),
+        (29, "jets/WhiteSmoke", 2),
+        (30, "jets/BlueSmoke", 2),
+        (31, "jets/GreenSmoke", 2),
+        (32, "jets/OrangeSmoke", 2),
+        (33, "jets/PinkSmoke", 2),
+        (34, "jets/PurpleSmoke", 2),
+        (35, "jets/RedSmoke", 2),
+        (36, "jets/YellowSmoke", 2),
+        (37, "jets/BlueFairy", 2),
+        (38, "jets/GreenFairy", 2),
+        (39, "jets/OrangeFairy", 2),
+        (40, "jets/PinkFairy", 2),
+        (41, "jets/PurpleFairy", 2),
+        (42, "jets/RedFairy", 2),
+        (43, "jets/Splash", 2),
+        (44, "jets/PinkBubble", 2),
+        (45, "jets/PurpleBubble", 2),
+        (46, "jets/BlueGoo", 2),
+        (47, "jets/OrangeGoo", 2),
+        (48, "jets/Glue", 2),
+        (49, "jets/OilMan", 2),
+        (50, "jets/Sprinkles", 4),
+        (51, "jets/CherryBlossom", 4),
+        (52, "jets/Hearts", 4),
+        (53, "jets/BlueCoil", 3),
+        (54, "jets/GreenCoil", 3),
+        (55, "jets/RedCoil", 3),
+        (56, "jets/Superlaser", 3),
+        (57, "jets/Binary", 3),
+        (58, "jets/Datastream", 3),
+        (59, "jets/USA", 4),
+        (60, "jets/Spooky", 3),
+        (61, "jets/SpookyLight", 3),
+        (62, "jets/SpookyDark", 3),
+        (63, "jets/Bifrost", 3),
+        (64, "jets/Disc", 4),
+        (65, "jets/Gems", 4),
+        (66, "jets/Grass", 4),
+        (67, "jets/Retro", 3),
+        (68, "jets/PurpleCoil", 3),
+        (69, "jets/AutumnLeaves", 4),
+        (70, "jets/PixelPumpkinSpice", 4),
+        (71, "jets/SBM", 3)
+    };
+
+    private static string ExtractSkinSuffix(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "";
+        int slash = name.LastIndexOf('/');
+        string tail = slash >= 0 ? name[(slash + 1)..] : name;
+        int dot = tail.LastIndexOf('.');
+        return dot >= 0 ? tail[(dot + 1)..] : tail;
+    }
+
+    private static int ClassifyWeaponSkinRarity(string suffix)
+    {
+        if (CommonWeaponSkins.Contains(suffix)) return 1;
+        if (RareWeaponSkins.Contains(suffix)) return 2;
+        if (LegendaryWeaponSkins.Contains(suffix)) return 4;
+        return 3;
+    }
+
+    /// <summary>
+    /// Restores Rare/Epic/Legendary rarity tiers from bundled VisualData metadata and unlocks
+    /// Eli's modeled skins plus all 71 bundled jet trails.
+    /// </summary>
+    private static void EnrichCatalogRaritiesAndMissingItems(JsonObject data)
+    {
+        if (data["weapons"] is JsonArray weaponsArr)
+        {
+            foreach (var node in weaponsArr)
+            {
+                if (node is not JsonObject obj) continue;
+                int wtId = JsonHelpers.GetInt(obj["weapon_type_id"]);
+                string name = JsonHelpers.GetString(obj["name"]) ?? "";
+                string suffix = ExtractSkinSuffix(name);
+                if (wtId <= 0 || suffix.Equals("Stock", StringComparison.OrdinalIgnoreCase))
+                {
+                    obj["rarity_id"] = 0;
+                    continue;
+                }
+                obj["rarity_id"] = ClassifyWeaponSkinRarity(suffix);
+            }
+        }
+
+        if (data["avatars"] is JsonArray avatarsArr)
+        {
+            var existingAvatarIds = new HashSet<int>();
+            foreach (var node in avatarsArr)
+            {
+                if (node is JsonObject obj)
+                {
+                    int id = JsonHelpers.GetInt(obj["id"]);
+                    if (id > 0) existingAvatarIds.Add(id);
+                }
+            }
+
+            if (!existingAvatarIds.Contains(153))
+            {
+                avatarsArr.Add(new JsonObject
+                {
+                    ["avatar_type_id"] = 6,
+                    ["rarity_id"] = 4,
+                    ["level_id"] = 0,
+                    ["in_packs"] = true,
+                    ["is_mystery"] = 0,
+                    ["is_visible"] = true,
+                    ["name"] = "avatars/name.6.VanHelsing",
+                    ["description"] = null,
+                    ["id"] = 153
+                });
+            }
+            if (!existingAvatarIds.Contains(154))
+            {
+                avatarsArr.Add(new JsonObject
+                {
+                    ["avatar_type_id"] = 6,
+                    ["rarity_id"] = 4,
+                    ["level_id"] = 0,
+                    ["in_packs"] = true,
+                    ["is_mystery"] = 0,
+                    ["is_visible"] = true,
+                    ["name"] = "avatars/name.6.NightWatch",
+                    ["description"] = null,
+                    ["id"] = 154
+                });
+            }
+
+            foreach (var node in avatarsArr)
+            {
+                if (node is not JsonObject obj) continue;
+                obj["is_visible"] = true;
+                string suffix = ExtractSkinSuffix(JsonHelpers.GetString(obj["name"]) ?? "");
+                if (suffix.Equals("Base", StringComparison.OrdinalIgnoreCase))
+                    obj["rarity_id"] = 0;
+                else if (CommonAvatarColors.Contains(suffix))
+                    obj["rarity_id"] = 1;
+                else if (RareAvatarCamos.Contains(suffix))
+                    obj["rarity_id"] = 2;
+                else if (EpicAvatarSeries.Contains(suffix))
+                    obj["rarity_id"] = 3;
+                else
+                    obj["rarity_id"] = 4;
+            }
+        }
+
+        if (data["jets"] is JsonArray jetsArr)
+        {
+            var byId = new Dictionary<int, JsonObject>();
+            foreach (var node in jetsArr)
+            {
+                if (node is JsonObject obj)
+                {
+                    int id = JsonHelpers.GetInt(obj["id"]);
+                    if (id > 0) byId[id] = obj;
+                }
+            }
+
+            foreach (var (id, name, rarityId) in AllJetTrails)
+            {
+                if (byId.TryGetValue(id, out var existing))
+                {
+                    existing["rarity_id"] = rarityId;
+                    existing["is_visible"] = true;
+                }
+                else
+                {
+                    jetsArr.Add(new JsonObject
+                    {
+                        ["jet_id"] = 0,
+                        ["name"] = name,
+                        ["rarity_id"] = rarityId,
+                        ["in_packs"] = id != 1,
+                        ["is_visible"] = true,
+                        ["id"] = id
+                    });
+                }
+            }
+        }
+    }
+
     public static StaticGameData Load(string? path)
     {
         if (path == null) return new StaticGameData();
@@ -969,7 +1293,7 @@ sealed class StaticGameData
         var data = root?["data"]?.AsObject();
         if (root == null || data == null) return new StaticGameData();
 
-        const string revHash = "revival-v6";
+        const string revHash = "revival-v8";
         data["hash"] = revHash;
         data["cached"] = false;
         data["cdn_url"] = "__ARMAJET_CDN_URL__";
@@ -993,6 +1317,7 @@ sealed class StaticGameData
                     obj["is_visible"] = true;
             }
         }
+        EnrichCatalogRaritiesAndMissingItems(data);
         if (data["regions"] is JsonArray regions)
         {
             foreach (var region in regions)
@@ -1212,7 +1537,7 @@ sealed class PlayerRecord
     public int UserId { get; set; }
     public string Token { get; set; } = "";
     public string Alias { get; set; } = "Pilot";
-    public int LevelId { get; set; } = 50;
+    public int LevelId { get; set; } = 100;
     public int Xp { get; set; } = 100000;
     public int Gold { get; set; } = UnlimitedBalance;
     public int Paragon { get; set; } = UnlimitedBalance;
@@ -1224,6 +1549,14 @@ sealed class PlayerRecord
     public int Perk2Id { get; set; } = 2;
     public int Perk3Id { get; set; } = 3;
     public int TotalGames { get; set; } = 1;
+    public int TotalScore { get; set; }
+    public int TotalWins { get; set; }
+    public int TotalLosses { get; set; }
+    public int TotalKills { get; set; }
+    public int TotalDeaths { get; set; }
+    public int TotalAssists { get; set; }
+    public int BestScore { get; set; }
+    public int BestKills { get; set; }
     public Dictionary<int, int> WeaponUpgradeLevels { get; set; } = new();
     public Dictionary<int, int> AvatarUpgradeLevels { get; set; } = new();
     public Dictionary<int, int> WeaponAmounts { get; set; } = new();
@@ -1255,6 +1588,7 @@ sealed class PlayerRecord
         DeviceId ??= "";
         Token ??= "";
         Alias = string.IsNullOrWhiteSpace(Alias) ? $"Pilot{UserId}" : Alias;
+        if (LevelId < 100) LevelId = 100;
         if (Gold < UnlimitedBalance) Gold = UnlimitedBalance;
         if (Paragon < UnlimitedBalance) Paragon = UnlimitedBalance;
         if (Shards < UnlimitedBalance) Shards = UnlimitedBalance;
@@ -1384,18 +1718,18 @@ sealed class PlayerRecord
                 perk3_id = Perk3Id,
                 total_games = TotalGames,
                 total_time = 0L,
-                total_score = 0,
-                total_wins = 0,
-                total_losses = 0,
+                total_score = TotalScore,
+                total_wins = TotalWins,
+                total_losses = TotalLosses,
                 total_ties = 0,
                 winloss_history = "",
-                total_kills = 0,
-                total_deaths = 0,
+                total_kills = TotalKills,
+                total_deaths = TotalDeaths,
                 total_suicides = 0,
-                total_assists = 0,
+                total_assists = TotalAssists,
                 total_medals = 0,
-                best_score = 0,
-                best_kills = 0,
+                best_score = BestScore,
+                best_kills = BestKills,
                 best_deaths = 0,
                 best_suicides = 0,
                 best_assists = 0,
@@ -1554,7 +1888,8 @@ static class StoreRewardGenerator
                         int newAmt = player.GetWeaponAmount(wid) + Math.Max(1, item.Amount);
                         player.WeaponAmounts[wid] = newAmt;
                         updates.Add(new { path = $"weapons({wid}).amount", amount = newAmt });
-                        rewards.Add(new { type = 3, rarity = 1, id = wid, amount = Math.Max(1, item.Amount), rolled_type = 0, rolled_id = 0 });
+                        int wRarity = s.Weapons.FirstOrDefault(w => w.Id == wid)?.RarityId ?? 1;
+                        rewards.Add(new { type = 3, rarity = Math.Clamp(wRarity, 1, 4), id = wid, amount = Math.Max(1, item.Amount), rolled_type = 0, rolled_id = 0 });
                         break;
                     }
                     case 13: // Shards
@@ -1564,7 +1899,7 @@ static class StoreRewardGenerator
                         break;
                     case 8:
                     case 9:
-                        rewards.Add(RollSingleWeaponReward(player, s, 2, updates));
+                        rewards.Add(RollSingleWeaponReward(player, s, Random.Shared.Next(2, 5), updates));
                         break;
                     default:
                         rewards.Add(new { type = item.ItemTypeId, rarity = 1, id = item.ItemId, amount = item.Amount, rolled_type = 0, rolled_id = 0 });
@@ -1691,6 +2026,18 @@ sealed class PlayerStore
     public void Save()
     {
         lock (_lock) SaveLocked();
+    }
+
+    /// <summary>
+    /// Executes a player state mutation and persists atomically under the store lock.
+    /// </summary>
+    public void Mutate(Action action)
+    {
+        lock (_lock)
+        {
+            action();
+            SaveLocked();
+        }
     }
 
     /// <summary>
@@ -2195,9 +2542,10 @@ sealed class RoomStore
 {
     private readonly ConcurrentDictionary<string, RoomRecord> _byCode = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, JsonObject> _tickets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _stableUidByHostCode = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _roomLock = new();
 
-    private void PurgeExpiredLocked(int maxAgeSeconds = 25)
+    private void PurgeExpiredLocked(int maxAgeSeconds = 60)
     {
         var cutoff = DateTime.UtcNow.AddSeconds(-maxAgeSeconds);
         foreach (var kv in _byCode.ToArray())
@@ -2235,15 +2583,22 @@ sealed class RoomStore
         return raw;
     }
 
-    public RoomRecord RegisterDirect(string? networkAddress, string shortCode, int hostUid, JsonArray? criteria, int teamSize, int numTeams)
+    public RoomRecord RegisterDirect(string? networkAddress, string shortCode, int hostUid, JsonArray? criteria, int teamSize, int numTeams, bool preserveUid = false)
     {
         lock (_roomLock)
         {
             PurgeExpiredLocked();
             RemoveByHostUidLocked(hostUid);
             string code = AllocateShortCodeLocked(shortCode, hostUid);
+            string key = $"{hostUid}:{code}";
+            string uid = (preserveUid && _stableUidByHostCode.TryGetValue(key, out var prevUid))
+                ? prevUid
+                : Guid.NewGuid().ToString("N")[..12];
+            _stableUidByHostCode[key] = uid;
+
             var room = new RoomRecord
             {
+                Uid = uid,
                 ShortCode = code,
                 NetworkAddress = string.IsNullOrWhiteSpace(networkAddress) ? "127.0.0.1:7777" : networkAddress,
                 HostUid = hostUid,
@@ -2343,16 +2698,75 @@ sealed class RoomStore
         }
     }
 
-    public void Remove(string? code)
+    public bool Remove(string? code, int requesterHostUid = 0)
     {
-        if (!string.IsNullOrWhiteSpace(code))
-            _byCode.TryRemove(code.Trim(), out _);
+        if (string.IsNullOrWhiteSpace(code))
+            return false;
+        string trimmed = code.Trim();
+        lock (_roomLock)
+        {
+            if (!_byCode.TryGetValue(trimmed, out var room))
+                return false;
+            if (requesterHostUid > 0 && room.HostUid != requesterHostUid)
+            {
+                Console.WriteLine($"  [Room Unregister Ignored] Code={room.ShortCode} Owner={room.HostUid} Requester={requesterHostUid}");
+                return false;
+            }
+            if (_byCode.TryRemove(trimmed, out var removed))
+            {
+                _stableUidByHostCode.Remove($"{removed.HostUid}:{removed.ShortCode}");
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private static int? GetCriterionInt(JsonArray? criteria, string name)
+    {
+        if (criteria == null) return null;
+        foreach (var item in criteria)
+        {
+            if (string.Equals(JsonHelpers.GetString(item?["name"]), name, StringComparison.OrdinalIgnoreCase))
+                return JsonHelpers.GetInt(item?["value"]);
+        }
+        return null;
+    }
+
+    private RoomRecord? FindMatchingPublicRoomLocked(JsonArray? reqCriteria)
+    {
+        PurgeExpiredLocked();
+        int? requestedPlaylist = GetCriterionInt(reqCriteria, "Playlist");
+        RoomRecord? fallback = null;
+        foreach (var room in _byCode.Values)
+        {
+            if (!string.Equals(room.ServerStatus, "AWAITING_CONNECTIONS", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if ((GetCriterionInt(room.Criteria, "IsPrivate") ?? 0) != 0)
+                continue;
+
+            int? roomPlaylist = GetCriterionInt(room.Criteria, "Playlist");
+            if (requestedPlaylist.HasValue)
+            {
+                if (roomPlaylist == requestedPlaylist.Value)
+                    return room;
+            }
+            else
+            {
+                fallback ??= room;
+            }
+        }
+        return fallback;
     }
 
     public JsonObject CreateTicket(JsonNode? body)
     {
         var tid = Guid.NewGuid().ToString("N")[..12];
-        var room = _byCode.Values.FirstOrDefault();
+        var reqCriteria = body?["criteria"] as JsonArray;
+        RoomRecord? room;
+        lock (_roomLock)
+        {
+            room = FindMatchingPublicRoomLocked(reqCriteria);
+        }
         var users = body?["users"] as JsonArray ?? new JsonArray();
         var ticket = new JsonObject
         {
@@ -2364,7 +2778,7 @@ sealed class RoomStore
             ["teamSize"] = JsonHelpers.GetInt(body?["teamSize"], 4),
             ["numTeams"] = JsonHelpers.GetInt(body?["numTeams"], 2),
             ["hostUid"] = JsonHelpers.GetInt(body?["hostUid"], 1001),
-            ["criteria"] = body?["criteria"] is JsonArray critArr ? JsonNode.Parse(critArr.ToJsonString()) : DefaultCriteria(),
+            ["criteria"] = reqCriteria != null ? JsonNode.Parse(reqCriteria.ToJsonString()) : DefaultCriteria(),
             ["statistics"] = new JsonArray(),
             ["users"] = JsonNode.Parse(users.ToJsonString()),
             ["serverUid"] = room?.Uid ?? "",
@@ -2377,7 +2791,11 @@ sealed class RoomStore
     public JsonObject? GetTicket(string tid)
     {
         if (!_tickets.TryGetValue(tid, out var ticket)) return null;
-        var room = _byCode.Values.FirstOrDefault();
+        RoomRecord? room;
+        lock (_roomLock)
+        {
+            room = FindMatchingPublicRoomLocked(ticket["criteria"] as JsonArray);
+        }
         if (room != null)
         {
             ticket["status"] = "MATCHED";
