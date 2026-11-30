@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>ArmajetRevival</AssemblyName>
+    <RootNamespace>ArmajetClientMod</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <NoWarn>CA1416</NoWarn>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <!-- Override with -p:GameDir="C:\Path\To\Armajet" or set ARMAJET_DIR environment variable -->
+    <GameDir Condition="'$(GameDir)' == '' and '$(ARMAJET_DIR)' != ''">$(ARMAJET_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Armajet</GameDir>
+    <BepInExCore>$(GameDir)\BepInEx\core</BepInExCore>
+    <BepInExInterop>$(GameDir)\BepInEx\interop</BepInExInterop>
+    <BepInExDotnet>$(GameDir)\dotnet</BepInExDotnet>
+  </PropertyGroup>
+
+  <Target Name="ValidateGameDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(BepInExInterop)\Assembly-CSharp.dll')"
+           Text="BepInEx IL2CPP interop assemblies were not found in '$(GameDir)'. Install BepInEx 6 (IL2CPP), launch Armajet once to generate BepInEx\interop, and build with: dotnet build -c Release -p:GameDir=&quot;&lt;YourArmajetFolder&gt;&quot;" />
+  </Target>
+
+  <ItemGroup>
+    <Reference Include="$(BepInExDotnet)\System.*.dll" Exclude="$(BepInExDotnet)\System.*.Native.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExDotnet)\netstandard.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExDotnet)\mscorlib.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExDotnet)\Microsoft.CSharp.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExCore)\BepInEx.Core.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExCore)\BepInEx.Unity.Common.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExCore)\BepInEx.Unity.IL2CPP.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExCore)\0Harmony.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExCore)\Il2CppInterop.Runtime.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExCore)\Il2CppInterop.Common.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\Il2Cppmscorlib.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\Il2CppSystem.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\UnityEngine.CoreModule.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\UnityEngine.AnimationModule.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\UnityEngine.DirectorModule.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\UnityEngine.UI.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\Unity.TextMeshPro.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\Assembly-CSharp.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\SBMCore.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\SBMCore.Internal.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\Neon.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\Netcode.IO.NET.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\ExternalPlugins.dll"><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

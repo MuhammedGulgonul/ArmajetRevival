@@ -1,0 +1,40 @@
+[
+  {
+    "DeviceId": "example-device-id",
+    "UserId": 1001,
+    "Token": "tok_1001",
+    "Alias": "Pilot1001",
+    "LevelId": 50,
+    "Xp": 100000,
+    "Gold": 999999,
+    "Paragon": 999999,
+    "Shards": 999999,
+    "AvatarId": 1,
+    "JetId": 1,
+    "BadgeId": 1,
+    "Perk1Id": 1,
+    "Perk2Id": 2,
+    "Perk3Id": 3,
+    "TotalGames": 1,
+    "Loadouts": [
+      {
+        "Id": 1,
+        "Name": "Loadout 1",
+        "PrimaryId": 1,
+        "SecondaryId": 21
+      },
+      {
+        "Id": 2,
+        "Name": "Loadout 2",
+        "PrimaryId": 2,
+        "SecondaryId": 22
+      },
+      {
+        "Id": 3,
+        "Name": "Loadout 3",
+        "PrimaryId": 3,
+        "SecondaryId": 23
+      }
+    ]
+  }
+]

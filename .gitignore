@@ -1,0 +1,24 @@
+# Build artifacts
+**/bin/
+**/obj/
+*.user
+*.suo
+*.cache
+.vs/
+.vscode/
+
+# Runtime / user-specific files (keep players.json and local configs out of git)
+ArmajetServer/players.json
+armajet_server.ini
+!configs/host/armajet_server.ini
+!configs/player/armajet_server.ini
+*.log
+*.zip
+
+# Optional bundled game/runtime binaries if copied locally
+StaticData.dat
+BepInEx/
+dotnet/
+winhttp.dll
+doorstop_config.ini
+.doorstop_version
