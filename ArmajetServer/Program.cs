@@ -627,8 +627,31 @@ app.MapPost("/api/ads/redeem", async (HttpRequest req) =>
 
 app.MapPost("/api/user/milestone/collect", () =>
     Results.Json(new { success = true, inventory = Array.Empty<object>(), data = Array.Empty<object>() }));
-app.MapPost("/api/user/stagereward/collect", () =>
-    Results.Json(new { success = true, inventory = Array.Empty<object>(), data = Array.Empty<object>() }));
+app.MapPost("/api/user/stagereward/collect", async (HttpRequest req) =>
+{
+    var body = await ReadJsonAsync(req);
+    var player = players.ResolveFromAuth(body, staticStore);
+    int rewardId = JsonHelpers.GetInt(body?["data"]?["stage_reward_id"],
+        JsonHelpers.GetInt(body?["data"]?["id"],
+        JsonHelpers.GetInt(body?["stage_reward_id"], JsonHelpers.GetInt(body?["id"]))));
+
+    var updates = new List<object>();
+    players.Mutate(() =>
+    {
+        if (rewardId > player.LastStageRewardId)
+            player.LastStageRewardId = rewardId;
+        updates.Add(new { path = "profile.last_stage_reward_id", amount = player.LastStageRewardId });
+        if (rewardId > 0 && staticStore.StageRewards.TryGetValue(rewardId, out var sr))
+            player.AddCurrency(sr.ItemTypeId, sr.Amount, updates);
+    });
+
+    return Results.Json(new
+    {
+        success = true,
+        inventory = updates,
+        data = Array.Empty<object>()
+    });
+});
 app.MapPost("/api/user/seasonreward/collect", () =>
     Results.Json(new { success = true, inventory = Array.Empty<object>(), data = Array.Empty<object>() }));
 app.MapPost("/api/user/seasontier/collect", () =>
@@ -681,10 +704,28 @@ app.MapPost("/api/server/user/data", async (HttpRequest req) =>
 app.MapPost("/api/server/rooms/submit-scores", async (HttpRequest req) =>
 {
     var body = await ReadJsonAsync(req);
-    var scoresArr = (body?["data"]?["scores"] ?? body?["scores"]) as JsonArray;
-    if (scoresArr != null && scoresArr.Count > 0)
+    var payload = body?["data"] ?? body?["Data"] ?? body;
+    var scoresArr = (payload?["scores"] ?? payload?["Scores"]) as JsonArray;
+    var statsArr = (payload?["stats"] ?? payload?["Stats"]) as JsonArray;
+    int stageId = JsonHelpers.GetInt(payload?["stage_id"], JsonHelpers.GetInt(payload?["StageID"]));
+    int gameModeId = JsonHelpers.GetInt(payload?["gamemode_id"], JsonHelpers.GetInt(payload?["GameModeID"]));
+
+    var responseUsers = new List<object>();
+    var updatesByUser = new Dictionary<int, List<object>>();
+
+    List<object> GetOrCreateUpdates(int uid)
     {
-        players.Mutate(() =>
+        if (!updatesByUser.TryGetValue(uid, out var list))
+        {
+            list = new List<object>();
+            updatesByUser[uid] = list;
+        }
+        return list;
+    }
+
+    players.Mutate(() =>
+    {
+        if (scoresArr != null)
         {
             foreach (var entry in scoresArr)
             {
@@ -693,12 +734,59 @@ app.MapPost("/api/server/rooms/submit-scores", async (HttpRequest req) =>
                 var player = players.GetById(uid);
                 if (player == null) continue;
 
+                var updates = GetOrCreateUpdates(uid);
+                int itemId = JsonHelpers.GetInt(entry?["item_id"], JsonHelpers.GetInt(entry?["ItemID"]));
+                int action = JsonHelpers.GetInt(entry?["action"], JsonHelpers.GetInt(entry?["Action"]));
+                int amount = Math.Max(1, JsonHelpers.GetInt(entry?["amount"], JsonHelpers.GetInt(entry?["Amount"], 1)));
+                int entryXp = Math.Max(0, JsonHelpers.GetInt(entry?["xp"], JsonHelpers.GetInt(entry?["XP"])));
+
+                if (itemId > 0)
+                {
+                    int wtId = staticStore.WeaponTypeByWeaponId.TryGetValue(itemId, out int mappedWt)
+                        ? mappedWt
+                        : (staticStore.WeaponTypes.ContainsKey(itemId) ? itemId : 0);
+                    if (wtId > 0)
+                    {
+                        int curXp = player.GetWeaponTypeXp(wtId, staticStore);
+                        int nextXp = curXp + Math.Max(1, entryXp > 0 ? entryXp : 15);
+                        player.WeaponTypeXp[wtId] = nextXp;
+                        int nextLvl = staticStore.ResolveWeaponTypeLevel(wtId, nextXp);
+                        updates.Add(new { path = $"weapon_types({wtId}).xp", amount = nextXp });
+                        updates.Add(new { path = $"weapon_types({wtId}).level_id", amount = nextLvl });
+                    }
+
+                    if (action is 1 or 5)
+                    {
+                        int nextKills = player.GetWeaponKills(itemId) + amount;
+                        player.WeaponKills[itemId] = nextKills;
+                        updates.Add(new { path = $"weapons({itemId}).weapon_kills", amount = nextKills });
+                    }
+                }
+            }
+        }
+
+        if (statsArr != null)
+        {
+            foreach (var entry in statsArr)
+            {
+                int uid = JsonHelpers.GetInt(entry?["user_id"], JsonHelpers.GetInt(entry?["UserID"]));
+                if (uid <= 0) continue;
+                var player = players.GetById(uid);
+                if (player == null) continue;
+
+                var updates = GetOrCreateUpdates(uid);
                 int score = Math.Max(0, JsonHelpers.GetInt(entry?["score"], JsonHelpers.GetInt(entry?["Score"])));
                 int kills = Math.Max(0, JsonHelpers.GetInt(entry?["kills"], JsonHelpers.GetInt(entry?["Kills"])));
                 int deaths = Math.Max(0, JsonHelpers.GetInt(entry?["deaths"], JsonHelpers.GetInt(entry?["Deaths"])));
                 int assists = Math.Max(0, JsonHelpers.GetInt(entry?["assists"], JsonHelpers.GetInt(entry?["Assists"])));
-                bool isWin = entry?["win"]?.GetValue<bool>() == true || entry?["is_winner"]?.GetValue<bool>() == true;
-                bool isLoss = entry?["loss"]?.GetValue<bool>() == true;
+                int goldEarned = Math.Max(0, JsonHelpers.GetInt(entry?["gold"], JsonHelpers.GetInt(entry?["Gold"])));
+                int lastWave = Math.Max(0, JsonHelpers.GetInt(entry?["last_wave"], JsonHelpers.GetInt(entry?["LastWave"])));
+                bool isWin = entry?["won"]?.GetValue<bool>() == true ||
+                             entry?["Won"]?.GetValue<bool>() == true ||
+                             entry?["win"]?.GetValue<bool>() == true ||
+                             entry?["is_winner"]?.GetValue<bool>() == true;
+                bool isTied = entry?["tied"]?.GetValue<bool>() == true ||
+                              entry?["Tied"]?.GetValue<bool>() == true;
 
                 player.TotalGames++;
                 player.TotalScore += score;
@@ -708,12 +796,45 @@ app.MapPost("/api/server/rooms/submit-scores", async (HttpRequest req) =>
                 player.TotalDeaths += deaths;
                 player.TotalAssists += assists;
                 player.Xp += Math.Max(50, score);
+                player.Gold += goldEarned;
                 if (isWin) player.TotalWins++;
-                else if (isLoss) player.TotalLosses++;
+                else if (!isTied) player.TotalLosses++;
+
+                updates.Add(new { path = "profile.xp", amount = player.Xp });
+                updates.Add(new { path = "profile.gold", amount = player.Gold });
+
+                if ((stageId > 0 || gameModeId == 7) && lastWave > 0)
+                {
+                    int resolvedStage = stageId > 0 ? stageId : 1;
+                    int prevWave = player.GetStageHighestWave(resolvedStage);
+                    int bestWave = Math.Max(prevWave, lastWave);
+                    player.StageHighestWaves[resolvedStage] = bestWave;
+                    updates.Add(new { path = $"stages({resolvedStage}).highest_wave", amount = bestWave });
+                }
             }
+        }
+    });
+
+    foreach (var kv in updatesByUser)
+    {
+        var p = players.GetById(kv.Key);
+        if (p == null) continue;
+        responseUsers.Add(new
+        {
+            user_id = p.UserId,
+            level_id = p.LevelId,
+            won_bounty = false,
+            valor_delta = 0,
+            event_bonus = 0,
+            inventory_updates = kv.Value,
+            first_win_xp = 0,
+            squad_size_bonus_xp_percent = 0f,
+            play_again_bonus_xp_percent = 0f
         });
     }
-    return Results.Json(Array.Empty<object>());
+
+    Console.WriteLine($"  [SubmitScores] stage={stageId} mode={gameModeId} stats={statsArr?.Count ?? 0} scores={scoresArr?.Count ?? 0}");
+    return Results.Json(new { success = true, data = responseUsers });
 });
 
 // --- Custom Game / Portal Server Directory (Radmin VPN Host-and-Play) ---
@@ -790,6 +911,31 @@ app.MapPost("/revival/host/unregister", async (HttpRequest req) =>
             await partyHub.ClearServerIdAsync(shortCode);
     }
     return Results.Json(new { ok = true, removed });
+});
+
+app.MapPost("/revival/survival/wave", async (HttpRequest req) =>
+{
+    var body = await ReadJsonAsync(req);
+    int uid = JsonHelpers.GetInt(body?["userId"], JsonHelpers.GetInt(body?["user_id"]));
+    int stageId = Math.Max(1, JsonHelpers.GetInt(body?["stageId"], JsonHelpers.GetInt(body?["stage_id"], 1)));
+    int wave = Math.Max(0, JsonHelpers.GetInt(body?["wave"]));
+    if (uid <= 0 || wave <= 0)
+        return Results.BadRequest(new { ok = false, error = "Invalid userId or wave" });
+
+    var player = players.GetById(uid);
+    if (player == null)
+        return Results.NotFound(new { ok = false, error = "Player not found" });
+
+    int highest = 0;
+    players.Mutate(() =>
+    {
+        int prev = player.GetStageHighestWave(stageId);
+        highest = Math.Max(prev, wave);
+        player.StageHighestWaves[stageId] = highest;
+    });
+
+    Console.WriteLine($"  [Survival Wave] UID={uid} Stage={stageId} Wave={wave} Best={highest}");
+    return Results.Json(new { ok = true, stageId, highestWave = highest });
 });
 
 // --- Launcher Status & Mod Auto-Distribution ---
@@ -1139,6 +1285,8 @@ sealed class StaticGameData
     public Dictionary<int, int> WeaponTypeByWeaponId { get; init; } = new();
     public Dictionary<int, StoreBundleMeta> StoreBundles { get; init; } = new();
     public Dictionary<int, PackSpecMeta> PackSpecs { get; init; } = new();
+    public Dictionary<int, List<(int LevelId, int XpRequired)>> WeaponGoalsByType { get; init; } = new();
+    public Dictionary<int, (int StageId, int WavesRequired, int ItemTypeId, int Amount)> StageRewards { get; init; } = new();
     public List<int> DailyDealBundleIds { get; init; } = new();
     public UpgradeConfigMeta Upgrades { get; init; } = new();
 
@@ -1147,6 +1295,34 @@ sealed class StaticGameData
 
     public int GetWeaponTypeId(int weaponId) =>
         WeaponTypeByWeaponId.TryGetValue(weaponId, out int wtId) && wtId > 0 ? wtId : weaponId;
+
+    public int ResolveWeaponTypeLevel(int weaponTypeId, int xp)
+    {
+        if (!WeaponGoalsByType.TryGetValue(weaponTypeId, out var goals) || goals.Count == 0)
+            return Math.Max(1, xp >= 9000 ? 100 : 1);
+
+        int best = 1;
+        foreach (var g in goals)
+        {
+            if (g.XpRequired <= xp && g.LevelId > best)
+                best = g.LevelId;
+        }
+        return best;
+    }
+
+    public int GetXpRequiredForWeaponLevel(int weaponTypeId, int targetLevel)
+    {
+        if (!WeaponGoalsByType.TryGetValue(weaponTypeId, out var goals) || goals.Count == 0)
+            return 10000;
+
+        int req = 0;
+        foreach (var g in goals)
+        {
+            if (g.LevelId <= targetLevel && g.XpRequired > req)
+                req = g.XpRequired;
+        }
+        return req > 0 ? req : 10000;
+    }
 
     private static readonly HashSet<string> CommonWeaponSkins = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -1744,6 +1920,41 @@ sealed class StaticGameData
             upg?["avatar_type_cost_gold_level"]?.GetValue<int>() ?? 800,
             upg?["paragon_to_gold_ratio"]?.GetValue<int>() ?? 20);
 
+        var weaponGoalsByType = new Dictionary<int, List<(int LevelId, int XpRequired)>>();
+        if (data["weapongoals"] is JsonArray wgArr)
+        {
+            foreach (var wg in wgArr)
+            {
+                int wtId = JsonHelpers.GetInt(wg?["weapon_type_id"]);
+                int lvlId = JsonHelpers.GetInt(wg?["weapon_level_id"], JsonHelpers.GetInt(wg?["id"]));
+                int xpReq = JsonHelpers.GetInt(wg?["xp_required"]);
+                if (wtId <= 0 || lvlId <= 0) continue;
+                if (!weaponGoalsByType.TryGetValue(wtId, out var list))
+                {
+                    list = new List<(int LevelId, int XpRequired)>();
+                    weaponGoalsByType[wtId] = list;
+                }
+                list.Add((lvlId, xpReq));
+            }
+            foreach (var list in weaponGoalsByType.Values)
+                list.Sort((a, b) => a.XpRequired.CompareTo(b.XpRequired));
+        }
+
+        var stageRewards = new Dictionary<int, (int StageId, int WavesRequired, int ItemTypeId, int Amount)>();
+        if (data["stagerewards"] is JsonArray srArr)
+        {
+            foreach (var sr in srArr)
+            {
+                int id = JsonHelpers.GetInt(sr?["id"]);
+                if (id <= 0) continue;
+                stageRewards[id] = (
+                    JsonHelpers.GetInt(sr?["stage_id"]),
+                    JsonHelpers.GetInt(sr?["waves_required"]),
+                    JsonHelpers.GetInt(sr?["item_type_id"], 2),
+                    JsonHelpers.GetInt(sr?["amount"]));
+            }
+        }
+
         return new StaticGameData
         {
             Hash = revHash,
@@ -1768,6 +1979,8 @@ sealed class StaticGameData
             WeaponTypeByWeaponId = weaponTypeByWeaponId,
             StoreBundles = bundles,
             PackSpecs = packSpecs,
+            WeaponGoalsByType = weaponGoalsByType,
+            StageRewards = stageRewards,
             DailyDealBundleIds = dailyDeals,
             Upgrades = upgrades
         };
@@ -1840,6 +2053,10 @@ sealed class PlayerRecord
     public Dictionary<int, int> WeaponUpgradeLevels { get; set; } = new();
     public Dictionary<int, int> AvatarUpgradeLevels { get; set; } = new();
     public Dictionary<int, int> WeaponAmounts { get; set; } = new();
+    public Dictionary<int, int> WeaponTypeXp { get; set; } = new();
+    public Dictionary<int, int> WeaponKills { get; set; } = new();
+    public Dictionary<int, int> StageHighestWaves { get; set; } = new();
+    public int LastStageRewardId { get; set; } = 0;
     public HashSet<int> PurchasedStoreSlotIds { get; set; } = new();
     public List<LoadoutSlot> Loadouts { get; set; } = BuildDefaultLoadouts();
 
@@ -1860,6 +2077,19 @@ sealed class PlayerRecord
     public int GetWeaponAmount(int weaponId) =>
         WeaponAmounts.TryGetValue(weaponId, out int amt) && amt > 0 ? amt : 1;
 
+    public int GetWeaponTypeXp(int weaponTypeId, StaticGameData s)
+    {
+        int floor = s.GetXpRequiredForWeaponLevel(weaponTypeId, Math.Max(LevelId, 100));
+        int stored = WeaponTypeXp.TryGetValue(weaponTypeId, out int xp) ? xp : 0;
+        return Math.Max(stored, floor);
+    }
+
+    public int GetWeaponKills(int weaponId) =>
+        WeaponKills.TryGetValue(weaponId, out int k) ? k : 0;
+
+    public int GetStageHighestWave(int stageId) =>
+        StageHighestWaves.TryGetValue(stageId, out int w) ? w : 0;
+
     /// <summary>
     /// Ensures deserialized collections and default loadouts are non-null and valid.
     /// </summary>
@@ -1875,6 +2105,9 @@ sealed class PlayerRecord
         WeaponUpgradeLevels ??= new();
         AvatarUpgradeLevels ??= new();
         WeaponAmounts ??= new();
+        WeaponTypeXp ??= new();
+        WeaponKills ??= new();
+        StageHighestWaves ??= new();
         PurchasedStoreSlotIds ??= new();
         if (Loadouts == null || Loadouts.Count == 0)
         {
@@ -1902,20 +2135,26 @@ sealed class PlayerRecord
         if (Gold < UnlimitedBalance) Gold = UnlimitedBalance;
     }
 
-    public int DeductCurrency(int currency, int cost, List<object> updates)
+    public int DeductCurrency(int currency, int cost, List<object> updates) =>
+        AdjustCurrency(currency, 0, updates);
+
+    public int AddCurrency(int currency, int amount, List<object> updates) =>
+        AdjustCurrency(currency, Math.Max(0, amount), updates);
+
+    private int AdjustCurrency(int currency, int addAmount, List<object> updates)
     {
         switch (currency)
         {
             case 2: // Gold
-                if (Gold < UnlimitedBalance) Gold = UnlimitedBalance;
+                Gold = Math.Max(UnlimitedBalance, Gold + addAmount);
                 updates.Add(new { path = "profile.gold", amount = Gold });
                 return Gold;
             case 3: // Shards
-                if (Shards < UnlimitedBalance) Shards = UnlimitedBalance;
+                Shards = Math.Max(UnlimitedBalance, Shards + addAmount);
                 updates.Add(new { path = "profile.shards", amount = Shards });
                 return Shards;
             default: // 1 = Paragon
-                if (Paragon < UnlimitedBalance) Paragon = UnlimitedBalance;
+                Paragon = Math.Max(UnlimitedBalance, Paragon + addAmount);
                 updates.Add(new { path = "profile.paragon", amount = Paragon });
                 return Paragon;
         }
@@ -2040,7 +2279,7 @@ sealed class PlayerRecord
                 date_last_login = now,
                 date_last_alias_edit = 0L,
                 last_milestone_id = 0,
-                last_stage_reward_id = 0,
+                last_stage_reward_id = LastStageRewardId,
                 shards = Shards,
                 shards_play = Shards,
                 shards_doubler = 0,
@@ -2061,9 +2300,23 @@ sealed class PlayerRecord
             medals = Array.Empty<object>(),
             perks = s.PerkIds.Select(id => new { id, is_owned = true, blueprints_collected = 20 }),
             seasons = s.SeasonIds.Select(id => new { id, valor_ranking = 1, last_tier_id = 0, last_pass_tier_id = 0, times_bonus_collected = 0, pass_purchased = true, progress_amount = 0, reward_paragon = 0, reward_collected = false }),
-            stages = s.StageIds.Select(id => new { id, highest_wave = 0 }),
-            weapons = s.WeaponIds.Select(id => new { id, weapon_kills = 0, amount = GetWeaponAmount(id) }),
-            weapon_types = s.WeaponTypeIds.Select(id => new { id, blueprints_collected = 20, is_owned = true, level_id = 1, upgrade_level_id = GetWeaponUpgradeLevel(id), weapon_selected = s.DefaultWeaponByType.TryGetValue(id, out int sel) ? sel : 1, xp = 0 }),
+            stages = s.StageIds.Select(id => new { id, highest_wave = GetStageHighestWave(id) }),
+            weapons = s.WeaponIds.Select(id => new { id, weapon_kills = GetWeaponKills(id), amount = GetWeaponAmount(id) }),
+            weapon_types = s.WeaponTypeIds.Select(id =>
+            {
+                int xp = GetWeaponTypeXp(id, s);
+                int lvl = s.ResolveWeaponTypeLevel(id, xp);
+                return new
+                {
+                    id,
+                    blueprints_collected = 20,
+                    is_owned = true,
+                    level_id = lvl,
+                    upgrade_level_id = GetWeaponUpgradeLevel(id),
+                    weapon_selected = s.DefaultWeaponByType.TryGetValue(id, out int sel) ? sel : 1,
+                    xp
+                };
+            }),
             friends = Array.Empty<object>(),
             friend_presence = Array.Empty<object>(),
             friends_clans = Array.Empty<object>(),

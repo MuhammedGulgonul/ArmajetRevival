@@ -15,6 +15,7 @@ using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Neon.Core.IO;
 using Neon.Core.Server;
@@ -41,6 +42,7 @@ using Source.Core.WebServices.Responses.User;
 using Source.Game.Data;
 using Source.Game.Home;
 using Source.Game.InputDevices;
+using Source.Game.Objects.Weapons;
 using Source.Game.UI.Gameplay;
 using Source.Game.UI.Gameplay.Reconnect;
 using Source.Game.UI.Menus;
@@ -895,6 +897,72 @@ public sealed class Plugin : BasePlugin
     }
 
     internal static int PendingSurvivalStageId;
+    private static int _lastReportedWaveStageId;
+    private static int _lastReportedWaveValue;
+
+    internal static void ReportSurvivalWave(ArmajetGameCore? core, int wave)
+    {
+        if (wave <= 0)
+            return;
+
+        int stageId = 0;
+        try { stageId = core?.Stage?.ID ?? 0; } catch { }
+        if (stageId <= 0) stageId = PendingSurvivalStageId;
+        if (stageId <= 0)
+        {
+            try { stageId = LastNeonService?.PlayerCache?.GetSurvivalStageSelection() ?? 1; } catch { stageId = 1; }
+        }
+        stageId = Math.Max(1, stageId);
+
+        int uid = 0;
+        try
+        {
+            var cache = LastNeonService?.PlayerCache;
+            if (cache != null)
+            {
+                uid = cache.UserID;
+                var stages = cache.UserData?.Stages;
+                if (stages != null)
+                {
+                    for (int i = 0; i < stages.Length; i++)
+                    {
+                        var st = stages[i];
+                        if (st != null && st.ID == stageId)
+                        {
+                            if (wave > st.HighestWave)
+                                st.HighestWave = wave;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+
+        if (_lastReportedWaveStageId == stageId && wave <= _lastReportedWaveValue)
+            return;
+
+        _lastReportedWaveStageId = stageId;
+        _lastReportedWaveValue = wave;
+        if (uid <= 0) uid = 1001;
+
+        var payloadJson = JsonSerializer.Serialize(new { userId = uid, stageId, wave });
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                var url = $"{ConfigData.ApiUrl.TrimEnd('/')}/revival/survival/wave";
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+                using var resp = Http.PostAsync(url, content, cts.Token).GetAwaiter().GetResult();
+                Logger.LogInfo($"[SurvivalWave] Reported stage={stageId}, wave={wave}, uid={uid} -> HTTP {(int)resp.StatusCode}");
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug($"[SurvivalWave] Report failed: {ex.Message}");
+            }
+        });
+    }
 
     internal static void LaunchCustomGame(
         NeonService neon,
@@ -2507,6 +2575,92 @@ internal static class Patches
     private static void GameModeSurvivalOnStartPrefix(GameModeSurvival __instance)
     {
         EnsureSurvivalStage(__instance?.GameInstance, 7);
+    }
+
+    [HarmonyPatch(typeof(GameModeSurvival), nameof(GameModeSurvival.StartWave), typeof(int))]
+    [HarmonyPostfix]
+    private static void GameModeSurvivalStartWavePostfix(GameModeSurvival __instance, int wave)
+    {
+        if (__instance != null && wave > 0)
+            Plugin.ReportSurvivalWave(__instance.GameInstance, wave);
+    }
+
+    [HarmonyPatch(typeof(GameModeSurvival), nameof(GameModeSurvival.EndWave))]
+    [HarmonyPostfix]
+    private static void GameModeSurvivalEndWavePostfix(GameModeSurvival __instance)
+    {
+        if (__instance != null && __instance.Wave > 0)
+            Plugin.ReportSurvivalWave(__instance.GameInstance, __instance.Wave);
+    }
+
+    private static Texture2D? _cachedBlacktuskKrimsonTex;
+    private static bool _loggedBlacktuskKrimsonFix;
+    private static bool _loggedBlacktuskKrimsonMiss;
+
+    [HarmonyPatch(typeof(VisualWeapon), nameof(VisualWeapon.SetMaterial), typeof(Material))]
+    [HarmonyPrefix]
+    private static void VisualWeaponSetMaterialPrefix(Material material)
+    {
+        if (material == null)
+            return;
+
+        try
+        {
+            if (!string.Equals(material.name, "LR_Mat_Blacktusk32", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var curTex = material.mainTexture;
+            if (curTex != null && string.Equals(curTex.name, "LR_Blacktusk_32_D_Tex", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (_cachedBlacktuskKrimsonTex == null)
+            {
+                var bundles = AssetBundle.GetAllLoadedAssetBundles_Native();
+                if (bundles != null)
+                {
+                    for (int i = 0; i < bundles.Length; i++)
+                    {
+                        var bundle = bundles[i];
+                        if (bundle == null) continue;
+                        var bname = bundle.name ?? "";
+                        if (!bname.Contains("weapons_shared", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        var texType = Il2CppType.Of<Texture2D>();
+                        var loaded = bundle.LoadAsset("LR_Blacktusk_32_D_Tex", texType)?.TryCast<Texture2D>()
+                                     ?? bundle.LoadAsset("assets/contents/weapons/primary/blacktusk/blacktusklegendary04/lr/lr_blacktusk_32_d_tex.tga", texType)?.TryCast<Texture2D>();
+                        if (loaded != null)
+                        {
+                            _cachedBlacktuskKrimsonTex = loaded;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (_cachedBlacktuskKrimsonTex != null)
+            {
+                material.mainTexture = _cachedBlacktuskKrimsonTex;
+                if (!_loggedBlacktuskKrimsonFix)
+                {
+                    _loggedBlacktuskKrimsonFix = true;
+                    Plugin.Logger.LogInfo("[SkinFix] Remapped LR_Mat_Blacktusk32 (Blacktusk Krimson) -> LR_Blacktusk_32_D_Tex");
+                }
+            }
+            else if (!_loggedBlacktuskKrimsonMiss)
+            {
+                _loggedBlacktuskKrimsonMiss = true;
+                Plugin.Logger.LogWarning("[SkinFix] Could not locate LR_Blacktusk_32_D_Tex in loaded weapons_shared AssetBundle");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_loggedBlacktuskKrimsonMiss)
+            {
+                _loggedBlacktuskKrimsonMiss = true;
+                Plugin.Logger.LogWarning($"[SkinFix] VisualWeapon.SetMaterial(LR_Mat_Blacktusk32) failed: {ex.Message}");
+            }
+        }
     }
 
     private static bool IsCompetitiveVersusOrCustomMode(ArmajetGameCore? core)

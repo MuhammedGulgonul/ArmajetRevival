@@ -34,6 +34,7 @@
     <Reference Include="$(BepInExInterop)\Il2Cppmscorlib.dll"><Private>false</Private></Reference>
     <Reference Include="$(BepInExInterop)\Il2CppSystem.dll"><Private>false</Private></Reference>
     <Reference Include="$(BepInExInterop)\UnityEngine.CoreModule.dll"><Private>false</Private></Reference>
+    <Reference Include="$(BepInExInterop)\UnityEngine.AssetBundleModule.dll"><Private>false</Private></Reference>
     <Reference Include="$(BepInExInterop)\UnityEngine.AnimationModule.dll"><Private>false</Private></Reference>
     <Reference Include="$(BepInExInterop)\UnityEngine.DirectorModule.dll"><Private>false</Private></Reference>
     <Reference Include="$(BepInExInterop)\UnityEngine.UI.dll"><Private>false</Private></Reference>
