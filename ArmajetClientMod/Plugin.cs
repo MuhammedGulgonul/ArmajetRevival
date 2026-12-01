@@ -736,6 +736,7 @@ public sealed class Plugin : BasePlugin
         }
         catch { }
 
+        Plugin.ResetSurvivalWaveReporting();
         dict["Playlist"] = new Il2CppSystem.Int32 { m_value = 0 }.BoxIl2CppObject();
         neon._requestingGameSignal?.Fire();
         neon._loopbackService.Start(0, dict, false, false);
@@ -903,14 +904,20 @@ public sealed class Plugin : BasePlugin
     private static int _lastReportedWaveStageId;
     private static int _lastReportedWaveValue;
 
+    internal static void ResetSurvivalWaveReporting()
+    {
+        _lastReportedWaveStageId = 0;
+        _lastReportedWaveValue = 0;
+    }
+
     internal static void ReportSurvivalWave(ArmajetGameCore? core, int wave)
     {
         if (wave <= 0)
             return;
 
-        int stageId = 0;
-        try { stageId = core?.Stage?.ID ?? 0; } catch { }
-        if (stageId <= 0) stageId = PendingSurvivalStageId;
+        int stageId = PendingSurvivalStageId;
+        if (stageId <= 0)
+            try { stageId = core?.Stage?.ID ?? 0; } catch { }
         if (stageId <= 0)
         {
             try { stageId = LastNeonService?.PlayerCache?.GetSurvivalStageSelection() ?? 1; } catch { stageId = 1; }
@@ -2542,7 +2549,7 @@ internal static class Patches
 
     private static void EnsureSurvivalStage(ArmajetGameCore? core, int? modeId = null)
     {
-        if (core == null || core.Stage != null)
+        if (core == null)
             return;
 
         int stageId = Plugin.PendingSurvivalStageId;
@@ -2553,16 +2560,55 @@ internal static class Patches
 
         try
         {
-            var stage = core.GameData?.GetStage(stageId) ?? core.GameData?.GetStage(1);
-            if (stage != null)
+            if (core.Stage == null || (Plugin.PendingSurvivalStageId > 0 && core.Stage.ID != Plugin.PendingSurvivalStageId))
             {
-                core.Stage = stage;
-                Plugin.Logger.LogInfo($"Applied Survival Stage {stage.ID} (map={stage.MapID}) on ArmajetGameCore");
+                var stage = core.GameData?.GetStage(stageId) ?? core.GameData?.GetStage(1);
+                if (stage != null)
+                {
+                    core.Stage = stage;
+                    Plugin.Logger.LogInfo($"Applied Survival Stage {stage.ID} (map={stage.MapID}) on ArmajetGameCore");
+                }
+            }
+
+            if (core.Session != null && (modeId == 7 || core.Session.ModeID == 7))
+            {
+                int targetWaves = Math.Max(25, core.Stage?.WavesToAdvance ?? 25);
+                if (core.Session.MaxRounds > 0 && core.Session.MaxRounds < targetWaves)
+                {
+                    core.Session.MaxRounds = targetWaves;
+                    Plugin.Logger.LogInfo($"Raised Survival Session.MaxRounds -> {targetWaves} for Stage {core.Stage?.ID ?? stageId}");
+                }
             }
         }
         catch (Exception ex)
         {
             Plugin.Logger.LogWarning($"EnsureSurvivalStage({stageId}) failed: {ex.Message}");
+        }
+    }
+
+    [HarmonyPatch(typeof(ArmajetGameCore), nameof(ArmajetGameCore.LoadStage), typeof(int))]
+    [HarmonyPrefix]
+    private static void ArmajetGameCoreLoadStageIntPrefix(ref int __0)
+    {
+        if (Plugin.PendingSurvivalStageId > 0 && __0 != Plugin.PendingSurvivalStageId)
+        {
+            Plugin.Logger.LogInfo($"Overriding LoadStage(int) {__0} -> {Plugin.PendingSurvivalStageId}");
+            __0 = Plugin.PendingSurvivalStageId;
+        }
+    }
+
+    [HarmonyPatch(typeof(ArmajetGameCore), nameof(ArmajetGameCore.LoadStage), typeof(Stage))]
+    [HarmonyPrefix]
+    private static void ArmajetGameCoreLoadStageObjPrefix(ArmajetGameCore __instance, ref Stage __0)
+    {
+        if (Plugin.PendingSurvivalStageId > 0 && __0 != null && __0.ID != Plugin.PendingSurvivalStageId)
+        {
+            var resolved = __instance?.GameData?.GetStage(Plugin.PendingSurvivalStageId);
+            if (resolved != null)
+            {
+                Plugin.Logger.LogInfo($"Overriding LoadStage(Stage) {__0.ID} -> {resolved.ID}");
+                __0 = resolved;
+            }
         }
     }
 
@@ -2577,6 +2623,7 @@ internal static class Patches
     [HarmonyPrefix]
     private static void GameModeSurvivalOnStartPrefix(GameModeSurvival __instance)
     {
+        Plugin.ResetSurvivalWaveReporting();
         EnsureSurvivalStage(__instance?.GameInstance, 7);
     }
 
@@ -2588,12 +2635,16 @@ internal static class Patches
             Plugin.ReportSurvivalWave(__instance.GameInstance, wave);
     }
 
-    [HarmonyPatch(typeof(GameModeSurvival), nameof(GameModeSurvival.EndWave))]
+    [HarmonyPatch(typeof(GameModeSurvival), nameof(GameModeSurvival.GiveWaveCompleteAward))]
     [HarmonyPostfix]
-    private static void GameModeSurvivalEndWavePostfix(GameModeSurvival __instance)
+    private static void GameModeSurvivalGiveWaveCompleteAwardPostfix(GameModeSurvival __instance)
     {
-        if (__instance != null && __instance.Wave > 0)
-            Plugin.ReportSurvivalWave(__instance.GameInstance, __instance.Wave);
+        if (__instance == null)
+            return;
+
+        int completed = Math.Max(1, __instance.Wave + 1);
+        Plugin.Logger.LogInfo($"[SurvivalWave] Wave complete award fired (rawWave={__instance.Wave}, round={__instance.Round}, completed={completed})");
+        Plugin.ReportSurvivalWave(__instance.GameInstance, completed);
     }
 
     private const string BlacktuskKrimsonTexAssetPath = "assets/contents/weapons/primary/blacktusk/blacktusklegendary04/lr/lr_blacktusk_32_d_tex.tga";

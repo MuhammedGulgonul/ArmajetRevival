@@ -1263,8 +1263,8 @@ sealed record UpgradeConfigMeta(int PrimaryWeaponCostGoldLevel = 300, int Second
 
 sealed class StaticGameData
 {
-    public string Hash { get; init; } = "revival-v9";
-    public string WrappedResponseTemplate { get; init; } = "{\"success\":true,\"data\":{\"hash\":\"revival-v9\",\"cached\":false,\"cdn_url\":\"__ARMAJET_CDN_URL__\"}}";
+    public string Hash { get; init; } = "revival-v10";
+    public string WrappedResponseTemplate { get; init; } = "{\"success\":true,\"data\":{\"hash\":\"revival-v10\",\"cached\":false,\"cdn_url\":\"__ARMAJET_CDN_URL__\"}}";
     public List<int> AvatarIds { get; init; } = new() { 1 };
     public List<int> AvatarTypeIds { get; init; } = new() { 1 };
     public List<int> BadgeIds { get; init; } = new() { 1 };
@@ -1688,6 +1688,8 @@ sealed class StaticGameData
                     obj["is_visible"] = true;
                     obj["map_list"] = allArenaMaps;
                 }
+                if (id == 7)
+                    obj["max_rounds"] = 25;
             }
             if (!hasInfected)
             {
@@ -1746,7 +1748,7 @@ sealed class StaticGameData
         var data = root?["data"]?.AsObject();
         if (root == null || data == null) return new StaticGameData();
 
-        const string revHash = "revival-v9";
+        const string revHash = "revival-v10";
         data["hash"] = revHash;
         data["cached"] = false;
         data["cdn_url"] = "__ARMAJET_CDN_URL__";
@@ -1785,11 +1787,11 @@ sealed class StaticGameData
         {
             stagesArr.Add(new JsonObject
             {
-                ["map_id"] = 6,
+                ["map_id"] = 13,
                 ["waves_to_advance"] = 25,
                 ["upgrade_level_cap"] = 84,
                 ["difficulty"] = 0,
-                ["name"] = "stages/name.stage11",
+                ["name"] = "stages/name.stage12",
                 ["description"] = null,
                 ["id"] = 12
             });
